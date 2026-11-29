@@ -1,11 +1,11 @@
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use rune::Shape;
 
 use super::*;
 use crate::report::{self, GroupUsage, Period};
 
-pub(super) fn view(s: &State, compact: bool) -> El {
+pub(super) fn view(palette: Appearance, s: &State, compact: bool) -> El {
     let period = s.report_period;
     let start = period.start(s.report_date);
     let end = period.adjacent(start, true).unwrap();
@@ -24,12 +24,19 @@ pub(super) fn view(s: &State, compact: bool) -> El {
             ("monthly", Period::Monthly),
         ]
         .map(|(key, option)| {
-            button(key, option.label(), period == option, false, move |s, _| {
-                s.report_period = option;
-                s.report_group = None;
+            button(
+                palette,
+                key,
+                option.label(),
+                period == option,
+                false,
+                move |s, _| {
+                    s.report_period = option;
+                    s.report_group = None;
 
-                s.refresh_report();
-            })
+                    s.refresh_report();
+                },
+            )
             .checked(period == option)
         }),
     );
@@ -37,36 +44,43 @@ pub(super) fn view(s: &State, compact: bool) -> El {
         .gap(10.0)
         .center_y()
         .min_w(0.0)
-        .child(period_arrow(false, start <= period.start(s.first)))
+        .child(period_arrow(palette, false, start <= period.start(s.first)))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(4.0)
                 .child(
-                    label(dates, TextStyle::new(18.0, 620.0), color(INK))
+                    label(dates, TextStyle::new(18.0, 620.0), palette.color(INK))
                         .align(rune::Align::Center)
                         .wrap(),
                 )
                 .child(
-                    label(baseline, BODY, color(MUTED))
+                    label(baseline, BODY, palette.color(MUTED))
                         .align(rune::Align::Center)
                         .wrap(),
                 ),
         )
-        .child(period_arrow(true, start >= current));
+        .child(period_arrow(palette, true, start >= current));
     let jump_label = match period {
         Period::Daily => "Today",
         Period::Weekly => "This week",
         Period::Monthly => "This month",
     };
     let period_controls = switch.children((start < current).then(|| {
-        button("report-current", jump_label, false, false, |s, _| {
-            s.report_date = s.today;
-            s.report_group = None;
+        button(
+            palette,
+            "report-current",
+            jump_label,
+            false,
+            false,
+            |s, _| {
+                s.report_date = s.today;
+                s.report_group = None;
 
-            s.refresh_report();
-        })
+                s.refresh_report();
+            },
+        )
     }));
     let controls = if compact {
         col().gap(12.0).child(period_controls).child(navigation)
@@ -81,17 +95,18 @@ pub(super) fn view(s: &State, compact: bool) -> El {
             )
             .child(period_controls)
     };
-    let filters = panel()
+    let filters = panel(palette)
         .key("report-filters")
         .padding(if compact { 14.0 } else { 18.0 })
         .child(controls)
-        .children((s.report_devices.len() > 1).then(separator))
-        .children((s.report_devices.len() > 1).then(|| device_filter(s)));
+        .children((s.report_devices.len() > 1).then(|| separator(palette)))
+        .children((s.report_devices.len() > 1).then(|| device_filter(palette, s)));
     let report_views = row()
         .gap(6.0)
         .flex_wrap()
         .child(
             button(
+                palette,
                 "reports-apps-view",
                 "Overview",
                 !s.report_websites,
@@ -104,6 +119,7 @@ pub(super) fn view(s: &State, compact: bool) -> El {
         )
         .child(
             button(
+                palette,
                 "reports-websites-view",
                 "Websites",
                 s.report_websites,
@@ -126,16 +142,18 @@ pub(super) fn view(s: &State, compact: bool) -> El {
         .key("report-summary")
         .w_full()
         .radius(15.0)
-        .fill(color(FOREST))
+        .fill(palette.color(FOREST))
         .padding(22.0)
         .child(
             metrics
                 .child(metric(
+                    palette,
                     "FOCUS TIME",
                     duration(total.time),
                     time_change(total.time - prior.time),
                 ))
                 .child(metric(
+                    palette,
                     "FOCUS SESSIONS",
                     total.sessions.to_string(),
                     signed(total.sessions - prior.sessions),
@@ -146,21 +164,21 @@ pub(super) fn view(s: &State, compact: bool) -> El {
         .key("reports-content")
         .w_full()
         .gap(16.0)
-        .child(heading("Reports", 1))
+        .child(heading(palette, "Reports", 1))
         .child(filters)
         .child(report_views);
     if s.report_websites {
-        report.child(websites(s, compact))
+        report.child(websites(palette, s, compact))
     } else {
         report
             .child(summary)
-            .children(device_breakdown(s))
-            .child(groups(s, compact))
-            .child(apps(s, compact))
+            .children(device_breakdown(palette, s))
+            .child(groups(palette, s, compact))
+            .child(apps(palette, s, compact))
     }
 }
 
-fn period_arrow(next: bool, disabled: bool) -> El {
+fn period_arrow(palette: Appearance, next: bool, disabled: bool) -> El {
     let (key, name) = if next {
         ("report-next", "Next period")
     } else {
@@ -171,23 +189,25 @@ fn period_arrow(next: bool, disabled: bool) -> El {
     } else {
         vec![[10.0, 3.0], [5.0, 8.0], [10.0, 13.0]]
     };
-    button(key, "", false, disabled, move |s, _| s.step_report(next))
-        .size(44.0, 44.0)
-        .px(0.0)
-        .label(name)
-        .child(
-            el().size(16.0, 16.0).shape(
-                Shape::new()
-                    .stroke(points, 1.8, color(INK))
-                    .view_box(16.0, 16.0),
-            ),
-        )
+    button(palette, key, "", false, disabled, move |s, _| {
+        s.step_report(next)
+    })
+    .size(44.0, 44.0)
+    .px(0.0)
+    .label(name)
+    .child(
+        el().size(16.0, 16.0).shape(
+            Shape::new()
+                .stroke(points, 1.8, palette.color(INK))
+                .view_box(16.0, 16.0),
+        ),
+    )
 }
 
-fn device_filter(s: &State) -> El {
+fn device_filter(palette: Appearance, s: &State) -> El {
     col()
         .gap(6.0)
-        .child(label("Device", BODY, color(MUTED)))
+        .child(label("Device", BODY, palette.color(MUTED)))
         .child(
             row()
                 .gap(6.0)
@@ -196,6 +216,7 @@ fn device_filter(s: &State) -> El {
                 .label("Report device")
                 .child(
                     button(
+                        palette,
                         "report-all-devices",
                         "All devices",
                         s.report_device.is_none(),
@@ -210,25 +231,34 @@ fn device_filter(s: &State) -> El {
                     let id = device.id.clone();
                     let key = format!("report-filter-device:{id}");
                     let selected = s.report_device.as_ref() == Some(&id);
-                    button(&key, &device.label(), selected, false, move |s, _| {
-                        s.load_report(Some(id.clone()));
-                    })
+                    button(
+                        palette,
+                        &key,
+                        &device.label(),
+                        selected,
+                        false,
+                        move |s, _| {
+                            s.load_report(Some(id.clone()));
+                        },
+                    )
                     .max_w(300.0)
                     .checked(selected)
                 })),
         )
 }
 
-fn device_breakdown(s: &State) -> Option<El> {
+fn device_breakdown(palette: Appearance, s: &State) -> Option<El> {
     let devices = &s.report.devices;
     if devices.is_empty() {
         return None;
     }
-    let mut card = panel()
-        .key("report-devices")
-        .child(heading("Time by device", 2));
+    let mut card =
+        panel(palette)
+            .key("report-devices")
+            .child(heading(palette, "Time by device", 2));
     if devices.iter().map(|device| device.time).sum::<i64>() > s.report.total.time {
         card = card.child(empty_message(
+            palette,
             "Device totals include overlapping time. The combined total counts it once.",
         ));
     }
@@ -238,25 +268,26 @@ fn device_breakdown(s: &State) -> Option<El> {
             .center_y()
             .gap(12.0)
             .child(
-                label(usage.device.label(), BODY, color(INK))
+                label(usage.device.label(), BODY, palette.color(INK))
                     .grow(1.0)
                     .min_w(0.0)
                     .wrap(),
             )
-            .child(label(duration(usage.time), TIME, color(INK)))
+            .child(label(duration(usage.time), TIME, palette.color(INK)))
     }));
     Some(card.child(entries))
 }
 
-fn websites(s: &State, compact: bool) -> El {
+fn websites(palette: Appearance, s: &State, compact: bool) -> El {
     let domains = &s.report.websites;
     let total: i64 = domains.iter().map(|site| site.total()).sum();
     let previous: i64 = domains.iter().map(|site| site.previous).sum();
-    let mut card = panel()
+    let mut card = panel(palette)
         .key("report-websites")
-        .child(heading("Websites by domain", 2))
+        .child(heading(palette, "Websites by domain", 2))
         .child(
             search_field(
+                palette,
                 "report-website-search",
                 "Search domains or groups",
                 &s.report_website_search,
@@ -265,7 +296,7 @@ fn websites(s: &State, compact: bool) -> El {
             .max_w(412.0),
         );
     if domains.is_empty() {
-        return card.child(label("No website time recorded for these dates. New Chrome and Firefox activity will appear here when a domain is available.", BODY, color(MUTED)).wrap());
+        return card.child(label("No website time recorded for these dates. New Chrome and Firefox activity will appear here when a domain is available.", BODY, palette.color(MUTED)).wrap());
     }
 
     card = card.child(
@@ -276,12 +307,12 @@ fn websites(s: &State, compact: bool) -> El {
             .child(label(
                 format!("{} recorded", duration(total)),
                 BODY,
-                color(INK),
+                palette.color(INK),
             ))
             .child(label(
                 format!("{} vs previous period", time_change(total - previous)),
                 TIME,
-                color(MUTED),
+                palette.color(MUTED),
             )),
     );
     let query = search_query(&s.report_website_search);
@@ -293,17 +324,21 @@ fn websites(s: &State, compact: bool) -> El {
                 .is_some_and(|group| group.to_lowercase().contains(&query))
     });
     if matching.clone().next().is_none() {
-        return card.child(empty_message("No matching domains."));
+        return card.child(empty_message(palette, "No matching domains."));
     }
     if !compact {
         card = card.child(
             row()
                 .gap(10.0)
-                .child(label("DOMAIN", LABEL, color(MUTED)).min_w(0.0).grow(1.0))
-                .child(label("GROUP", LABEL, color(MUTED)).w(128.0))
-                .child(label("CHROME", LABEL, color(MUTED)).w(94.0))
-                .child(label("FIREFOX", LABEL, color(MUTED)).w(94.0))
-                .child(label("TOTAL / CHANGE", LABEL, color(MUTED)).w(190.0)),
+                .child(
+                    label("DOMAIN", LABEL, palette.color(MUTED))
+                        .min_w(0.0)
+                        .grow(1.0),
+                )
+                .child(label("GROUP", LABEL, palette.color(MUTED)).w(128.0))
+                .child(label("CHROME", LABEL, palette.color(MUTED)).w(94.0))
+                .child(label("FIREFOX", LABEL, palette.color(MUTED)).w(94.0))
+                .child(label("TOTAL / CHANGE", LABEL, palette.color(MUTED)).w(190.0)),
         );
     }
     for site in matching {
@@ -312,13 +347,13 @@ fn websites(s: &State, compact: bool) -> El {
             duration(site.total()),
             time_change(site.total() - site.previous)
         );
-        let domain = label(&site.domain, BODY, color(INK))
+        let domain = label(&site.domain, BODY, palette.color(INK))
             .min_w(0.0)
             .grow(1.0)
             .truncate()
             .help_when_truncated(&site.domain);
         let group_name = site.group.as_deref().unwrap_or("");
-        let group = label(group_name, BODY, color(MUTED))
+        let group = label(group_name, BODY, palette.color(MUTED))
             .truncate()
             .help_when_truncated(group_name);
         let entry = if compact {
@@ -340,7 +375,7 @@ fn websites(s: &State, compact: bool) -> El {
                             duration(site.firefox)
                         ),
                         TIME,
-                        color(MUTED),
+                        palette.color(MUTED),
                     )
                     .wrap(),
                 )
@@ -351,18 +386,18 @@ fn websites(s: &State, compact: bool) -> El {
                 .min_h(34.0)
                 .child(domain)
                 .child(group.w(128.0))
-                .child(label(duration(site.chrome), TIME, color(MUTED)).w(94.0))
-                .child(label(duration(site.firefox), TIME, color(MUTED)).w(94.0))
-                .child(label(time, TIME, color(INK)).w(190.0))
+                .child(label(duration(site.chrome), TIME, palette.color(MUTED)).w(94.0))
+                .child(label(duration(site.firefox), TIME, palette.color(MUTED)).w(94.0))
+                .child(label(time, TIME, palette.color(INK)).w(190.0))
         };
         card = card
-            .child(separator())
+            .child(separator(palette))
             .child(entry.key(format!("domain:{}", site.domain)));
     }
     card
 }
 
-fn group_websites(s: &State) -> Option<El> {
+fn group_websites(palette: Appearance, s: &State) -> Option<El> {
     let group = s
         .report
         .groups
@@ -380,14 +415,14 @@ fn group_websites(s: &State) -> Option<El> {
         col()
             .gap(8.0)
             .key("report-group-websites")
-            .child(label("Websites", BODY, color(MUTED)))
+            .child(label("Websites", BODY, palette.color(MUTED)))
             .children(sites.map(|site| {
                 row()
                     .key(format!("group-domain:{}", site.domain))
                     .gap(10.0)
                     .center_y()
                     .child(
-                        label(&site.domain, BODY, color(INK))
+                        label(&site.domain, BODY, palette.color(INK))
                             .min_w(0.0)
                             .grow(1.0)
                             .wrap(),
@@ -399,17 +434,17 @@ fn group_websites(s: &State) -> Option<El> {
                             time_change(site.total() - site.previous)
                         ),
                         TIME,
-                        color(INK),
+                        palette.color(INK),
                     ))
             })),
     )
 }
 
-fn metric(title: &str, value: String, change: String) -> El {
+fn metric(palette: Appearance, title: &str, value: String, change: String) -> El {
     col()
         .grow(1.0)
         .gap(5.0)
-        .child(label(title, LABEL, color(PALE)))
+        .child(label(title, LABEL, palette.color(PALE)))
         .child(
             row()
                 .items_end()
@@ -418,43 +453,53 @@ fn metric(title: &str, value: String, change: String) -> El {
                 .child(label(
                     value,
                     TextStyle::new(36.0, 550.0).tracking(-1.4),
-                    color(LIME),
+                    palette.color(LIME),
                 ))
-                .child(label(change, TIME, color(PAPER)).pb(5.0)),
+                .child(label(change, TIME, palette.color(PAPER)).pb(5.0)),
         )
 }
 
-fn groups(s: &State, compact: bool) -> El {
+fn groups(palette: Appearance, s: &State, compact: bool) -> El {
     let total = s.report.total.time;
-    let mut card = panel()
+    let mut card = panel(palette)
         .key("report-groups")
-        .child(heading("Time by group", 2));
+        .child(heading(palette, "Time by group", 2));
     if s.report.groups.is_empty() {
-        return card.child(label("No focus sessions in either period.", BODY, color(MUTED)).wrap());
+        return card.child(
+            label(
+                "No focus sessions in either period.",
+                BODY,
+                palette.color(MUTED),
+            )
+            .wrap(),
+        );
     }
 
     let mut legend = col().min_w(0.0).grow(1.0).gap(5.0);
     for (index, group) in s.report.groups.iter().enumerate() {
-        legend = legend.child(group_row(s, group, index, total));
+        legend = legend.child(group_row(palette, s, group, index, total));
     }
     if total > 0 {
         let size = if compact { 174.0 } else { 206.0 };
-        let chart = col().center().child(
-            el().key("group-pie")
-                .size(size, size)
-                .shape(pie(&s.report.groups, total)),
-        );
-        let layout = if compact { col() } else { row().center_y() };
+        let chart = col().center().child(group_pie(palette, s, size, total));
+        let layout = if compact { col() } else { row().items_start() };
         card = card.child(layout.gap(18.0).child(chart).child(legend));
     } else {
         card = card
-            .child(label("No focus time recorded in this period.", BODY, color(MUTED)).wrap())
+            .child(
+                label(
+                    "No focus time recorded in this period.",
+                    BODY,
+                    palette.color(MUTED),
+                )
+                .wrap(),
+            )
             .child(legend);
     }
     card
 }
 
-fn group_row(s: &State, group: &GroupUsage, index: usize, total: i64) -> El {
+fn group_row(palette: Appearance, s: &State, group: &GroupUsage, index: usize, total: i64) -> El {
     let key = group.key.clone();
     let selected = s.report_group.as_ref() == Some(&key);
     let share = if total == 0 {
@@ -477,30 +522,34 @@ fn group_row(s: &State, group: &GroupUsage, index: usize, total: i64) -> El {
         .role("button")
         .label(name)
         .focusable(true)
-        .focus_ring(2.0, 1.0, color(FOREST))
+        .focus_ring(2.0, 1.0, palette.color(ACCENT))
         .radius(8.0)
         .px(8.0)
         .py(6.0)
         .min_h(44.0)
         .center_y()
         .gap(8.0)
-        .fill(color(if selected { 0xddebd6 } else { SURFACE }))
-        .hover(color(if selected { 0xcfe2c9 } else { BASE }))
+        .fill(palette.color(if selected { SELECTED } else { SURFACE }))
+        .hover(palette.color(if selected { SELECTED_HOVER } else { BASE }))
         .on_press_tx(move |s: &mut State, tx| {
             s.report_group = (s.report_group.as_ref() != Some(&key)).then(|| key.clone());
             tx.scroll_into_view("report-apps");
         })
-        .child(el().size(12.0, 12.0).radius(3.0).fill(group_color(index)))
+        .child(
+            el().size(12.0, 12.0)
+                .radius(3.0)
+                .fill(group_color(palette, index)),
+        )
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(label(&group.name, BODY, color(INK)).truncate())
+                .child(label(&group.name, BODY, palette.color(INK)).wrap())
                 .child(
                     label(
                         format!("{count} {noun} ({session_change})"),
                         TIME,
-                        color(MUTED),
+                        palette.color(MUTED),
                     )
                     .wrap(),
                 ),
@@ -511,44 +560,98 @@ fn group_row(s: &State, group: &GroupUsage, index: usize, total: i64) -> El {
                 .child(label(
                     format!("{:.1}% · {}", share, duration(group.current.time)),
                     TIME,
-                    color(INK),
+                    palette.color(INK),
                 ))
-                .child(label(change, TIME, color(MUTED))),
+                .child(label(change, TIME, palette.color(MUTED))),
         )
-        .child(label("›", BODY, color(MUTED)))
+        .child(label("›", BODY, palette.color(MUTED)))
 }
 
-fn group_color(index: usize) -> Color {
+fn group_color(palette: Appearance, index: usize) -> Color {
     let colors = [
-        0x315f49, 0x969b51, 0x3f7078, 0xab7542, 0x705345, 0x769d7d, 0x526381, 0xc3926d,
+        Swatch(0x315f49, 0x79b391),
+        Swatch(0x969b51, 0xbac378),
+        Swatch(0x3f7078, 0x74b7c4),
+        Swatch(0xab7542, 0xda9d65),
+        Swatch(0x705345, 0xb98f80),
+        Swatch(0x769d7d, 0xa7ccac),
+        Swatch(0x526381, 0x95aacd),
+        Swatch(0xc3926d, 0xe5bc98),
     ];
-    color(colors[index % colors.len()])
+    palette.color(colors[index % colors.len()])
 }
 
-fn pie(groups: &[GroupUsage], total: i64) -> Shape {
+fn group_pie(palette: Appearance, s: &State, size: f32, total: i64) -> El {
+    const CENTER: f32 = 100.0;
+    const RADIUS: f32 = 98.0;
     let mut shape = Shape::new().view_box(200.0, 200.0);
+    let mut slices = Vec::new();
+    let mut hovered_name = None;
     let mut offset = 0;
-    for (index, group) in groups
+    for (index, group) in s
+        .report
+        .groups
         .iter()
         .enumerate()
         .filter(|(_, group)| group.current.time > 0)
     {
-        let start = TAU * (offset as f32 / total as f32) - FRAC_PI_2;
+        let start = TAU * offset as f64 / total as f64;
         offset += group.current.time;
-        let end = TAU * (offset as f32 / total as f32) - FRAC_PI_2;
+        let end = TAU * offset as f64 / total as f64;
         let steps = ((end - start) * 32.0).ceil().max(1.0) as usize;
         let mut points = Vec::with_capacity(steps + 2);
-        points.push([100.0, 100.0]);
+        points.push([CENTER, CENTER]);
         for step in 0..=steps {
-            let a = start + (end - start) * step as f32 / steps as f32;
-            points.push([100.0 + 98.0 * a.cos(), 100.0 + 98.0 * a.sin()]);
+            let angle = start + (end - start) * step as f64 / steps as f64;
+            points.push([
+                CENTER + RADIUS * angle.sin() as f32,
+                CENTER - RADIUS * angle.cos() as f32,
+            ]);
         }
-        shape = shape.fill(points, group_color(index));
+        shape = shape.fill(points, group_color(palette, index));
+        slices.push((end, group.key.clone()));
+        if s.report_pie_hover.as_ref() == Some(&group.key) {
+            hovered_name = Some(group.name.as_str());
+        }
     }
-    shape
+
+    el().key("group-pie")
+        .size(size, size)
+        .shape(shape)
+        .children(hovered_name.map(|name| {
+            el().key("group-pie-tooltip")
+                .absolute((size - 1.0) / 2.0, size / 2.0)
+                .size(1.0, 1.0)
+                .help(name)
+                .help_above()
+                .help_open(true)
+        }))
+        .on_pointer_move_local(move |s: &mut State, point, tx| {
+            let x = point.x * (2.0 * CENTER / size) - CENTER;
+            let y = point.y * (2.0 * CENTER / size) - CENTER;
+            let hovered = if x.hypot(y) <= RADIUS {
+                let angle = f64::from(x).atan2(-f64::from(y)).rem_euclid(TAU);
+                slices
+                    .iter()
+                    .find(|(end, _)| angle < *end)
+                    .map(|(_, key)| key)
+            } else {
+                None
+            };
+            if s.report_pie_hover.as_ref() == hovered {
+                tx.live_only();
+            } else {
+                s.report_pie_hover = hovered.cloned();
+            }
+        })
+        .on_hover_change(|s: &mut State, inside, tx| {
+            if inside || s.report_pie_hover.take().is_none() {
+                tx.live_only();
+            }
+        })
 }
 
-fn apps(s: &State, compact: bool) -> El {
+fn apps(palette: Appearance, s: &State, compact: bool) -> El {
     let selected = s
         .report
         .groups
@@ -562,9 +665,10 @@ fn apps(s: &State, compact: bool) -> El {
         .center_y()
         .gap(8.0)
         .flex_wrap()
-        .child(heading(&title, 2).grow(1.0));
+        .child(heading(palette, &title, 2).grow(1.0));
     if selected.is_some() {
         header = header.child(button(
+            palette,
             "all-report-apps",
             "Clear group filter",
             false,
@@ -572,20 +676,24 @@ fn apps(s: &State, compact: bool) -> El {
             |s, _| s.report_group = None,
         ));
     }
-    let mut card = panel()
+    let mut card = panel(palette)
         .key("report-apps")
         .child(header)
-        .children(group_websites(s));
+        .children(group_websites(palette, s));
     let apps = selected.map_or(&s.report.apps, |group| &group.apps);
     if apps.is_empty() {
-        return card.child(empty_message(if selected.is_some() {
-            "No app time in this group."
-        } else {
-            "No app activity to compare."
-        }));
+        return card.child(empty_message(
+            palette,
+            if selected.is_some() {
+                "No app time in this group."
+            } else {
+                "No app activity to compare."
+            },
+        ));
     }
     card = card.child(
         search_field(
+            palette,
             "report-app-search",
             "Search report apps",
             &s.report_app_search,
@@ -596,15 +704,15 @@ fn apps(s: &State, compact: bool) -> El {
     let query = search_query(&s.report_app_search);
     let matching = apps.iter().filter(|usage| usage.app.matches(&query));
     if matching.clone().next().is_none() {
-        return card.child(empty_message("No matching apps."));
+        return card.child(empty_message(palette, "No matching apps."));
     }
     if !compact {
         card = card.child(
             row()
                 .gap(10.0)
-                .child(label("APP", LABEL, color(MUTED)).grow(1.0))
-                .child(label("FOCUS TIME / CHANGE", LABEL, color(MUTED)).w(215.0))
-                .child(label("SESSIONS / CHANGE", LABEL, color(MUTED)).w(160.0)),
+                .child(label("APP", LABEL, palette.color(MUTED)).grow(1.0))
+                .child(label("FOCUS TIME / CHANGE", LABEL, palette.color(MUTED)).w(215.0))
+                .child(label("SESSIONS / CHANGE", LABEL, palette.color(MUTED)).w(160.0)),
         );
     }
     for usage in matching {
@@ -632,22 +740,26 @@ fn apps(s: &State, compact: bool) -> El {
                     .gap(9.0)
                     .min_w(0.0)
                     .grow(1.0)
-                    .child(app_mark(s, &usage.app.id.key))
+                    .child(app_mark(palette, s, &usage.app.id.key))
                     .child(
-                        label(usage.app.label(), BODY, color(INK))
+                        label(usage.app.label(), BODY, palette.color(INK))
                             .truncate()
                             .min_w(0.0)
                             .grow(1.0),
                     ),
             );
-        card = card.child(separator()).child(if compact {
+        card = card.child(separator(palette)).child(if compact {
             entry
-                .child(label(format!("Focus  {time}"), TIME, color(MUTED)))
-                .child(label(format!("Sessions  {sessions}"), TIME, color(MUTED)))
+                .child(label(format!("Focus  {time}"), TIME, palette.color(MUTED)))
+                .child(label(
+                    format!("Sessions  {sessions}"),
+                    TIME,
+                    palette.color(MUTED),
+                ))
         } else {
             entry
-                .child(label(time, TIME, color(INK)).w(215.0))
-                .child(label(sessions, TIME, color(INK)).w(160.0))
+                .child(label(time, TIME, palette.color(INK)).w(215.0))
+                .child(label(sessions, TIME, palette.color(INK)).w(160.0))
         });
     }
     card
@@ -668,5 +780,48 @@ fn signed(value: i64) -> String {
         format!("+{value}")
     } else {
         format!("−{}", value.abs())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use rune::{Env, Runtime};
+
+    use super::*;
+    use crate::store::{Store, Usage};
+
+    #[test]
+    fn pie_tooltip_tracks_the_slice_under_the_pointer() {
+        fn view(s: &State, _: &mut Cx<State>) -> El {
+            col()
+                .pt(60.0)
+                .child(group_pie(Appearance::Light, s, 200.0, 3000))
+        }
+
+        let mut state = State::new(Store::open(Path::new(":memory:")).unwrap(), false);
+        state.report.groups = [("Work", 2000), ("Games", 1000), ("Reading", 0)]
+            .map(|(name, time)| GroupUsage {
+                key: name.to_lowercase(),
+                name: name.into(),
+                current: Usage { time, sessions: 0 },
+                ..GroupUsage::default()
+            })
+            .into();
+        let mut rt = Runtime::new(state, view, (300.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        for (x, y, expected) in [
+            (155.0, 160.0, Some("Work")),
+            (45.0, 160.0, Some("Games")),
+            (5.0, 65.0, None),
+            (155.0, 160.0, Some("Work")),
+            (250.0, 160.0, None),
+        ] {
+            rt.pointer_move(x, y);
+            rt.frame(0.2);
+            assert_eq!(rt.help_tooltip().map(|(text, _)| text), expected);
+        }
     }
 }

@@ -8,6 +8,7 @@ mod ui;
 mod websites;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 use std::{
     cell::RefCell,
@@ -20,7 +21,9 @@ use report::{Period, Report};
 use rune::{
     App, AppSpec, Image, ImageCache, TextEdit, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx,
 };
-use store::{Application, BrowserPage, DEFAULT_IDLE_SECONDS, Device, Session, Store, Website};
+use store::{
+    Appearance, Application, BrowserPage, DEFAULT_IDLE_SECONDS, Device, Session, Store, Website,
+};
 use websites::WebsiteProbe;
 
 struct Sample {
@@ -120,6 +123,8 @@ struct State {
     live: bool,
     start_with_windows: bool,
     startup_error: Option<String>,
+    appearance: Appearance,
+    appearance_error: Option<String>,
     paused: bool,
     idle: bool,
     idle_seconds: u32,
@@ -172,6 +177,7 @@ struct State {
     report_device: Option<String>,
     report_devices: Vec<Device>,
     report_group: Option<String>,
+    report_pie_hover: Option<String>,
     report_websites: bool,
     report_app_search: TextEdit,
     report_website_search: TextEdit,
@@ -189,6 +195,13 @@ struct State {
 impl State {
     fn new(store: Store, live: bool) -> Self {
         let today = Local::now().date_naive();
+        let (appearance, appearance_error) = match store.appearance() {
+            Ok(appearance) => (appearance, None),
+            Err(error) => (
+                Appearance::Light,
+                Some(format!("Could not read appearance. {error}")),
+            ),
+        };
         let (cutoff, cutoff_notice) = match store.cutoff() {
             Ok(seconds) => (seconds, None),
             Err(error) => (5, Some(format!("Could not read the cutoff. {error}"))),
@@ -214,6 +227,8 @@ impl State {
             live,
             start_with_windows: false,
             startup_error: None,
+            appearance,
+            appearance_error,
             today,
             day: today,
             first: today,
@@ -270,6 +285,7 @@ impl State {
             report_device: None,
             report_devices: Vec::new(),
             report_group: None,
+            report_pie_hover: None,
             report_websites: false,
             report_app_search: TextEdit::new(""),
             report_website_search: TextEdit::new(""),
@@ -658,6 +674,18 @@ impl State {
         }
         self.start_with_windows = enabled;
         self.startup_error = None;
+    }
+
+    fn set_appearance(&mut self, appearance: Appearance) {
+        match self.store.save_appearance(appearance) {
+            Ok(()) => {
+                self.appearance = appearance;
+                self.appearance_error = None;
+            }
+            Err(error) => {
+                self.appearance_error = Some(format!("Could not save appearance. {error}"))
+            }
+        }
     }
 
     fn toggle_idle_exception(&mut self, app: &AppId) {
@@ -1235,7 +1263,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(client) => (Some(client), None),
         Err(error) => (None, Some(format!("Sync setup failed. {error}"))),
     };
-    let app = App::new(spec());
+    let caption = Rc::new(RefCell::new(
+        None::<(rune::WindowHandle, Option<Appearance>)>,
+    ));
+    let native_window = Rc::clone(&caption);
+    let app = App::new(spec())
+        .on_window(move |window| {
+            *native_window.borrow_mut() = Some((window.clone(), None));
+        })
+        .on_frame_drawn(move |runtime| {
+            let appearance = runtime.state.appearance;
+            if let Some((window, applied)) = caption.borrow_mut().as_mut()
+                && *applied != Some(appearance)
+            {
+                platform::set_caption_colors(window, ui::caption_colors(appearance));
+                *applied = Some(appearance);
+            }
+        });
     let handle = app.handle();
     let tray = Tray::new(
         TraySpec::new("molo-tracker", "Molo Tracker", tray_icon())

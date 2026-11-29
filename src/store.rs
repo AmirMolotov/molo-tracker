@@ -14,6 +14,22 @@ pub(crate) use reporting::{AppTotals, Website};
 
 pub const DEFAULT_IDLE_SECONDS: u32 = 300;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Application {
     pub id: AppId,
@@ -166,12 +182,18 @@ impl Store {
                  app TEXT PRIMARY KEY REFERENCES apps(path)
              );",
         )?;
-        let mut migration = db.prepare(
-            "SELECT name FROM pragma_table_info('settings') WHERE name = 'idle_seconds'",
-        )?;
-        if !migration.exists([])? {
+        let mut migration =
+            db.prepare("SELECT name FROM pragma_table_info('settings') WHERE name = ?1")?;
+        if !migration.exists(["idle_seconds"])? {
             db.execute(
                 "ALTER TABLE settings ADD COLUMN idle_seconds INTEGER NOT NULL DEFAULT 300",
+                [],
+            )?;
+        }
+        if !migration.exists(["dark_mode"])? {
+            db.execute(
+                "ALTER TABLE settings ADD COLUMN dark_mode INTEGER NOT NULL DEFAULT 0
+                 CHECK(dark_mode IN (0, 1))",
                 [],
             )?;
         }
@@ -206,6 +228,25 @@ impl Store {
         self.0.execute(
             "UPDATE settings SET idle_seconds = ?1 WHERE id = 1",
             [seconds],
+        )?;
+        Ok(())
+    }
+
+    pub fn appearance(&self) -> rusqlite::Result<Appearance> {
+        self.0
+            .query_row("SELECT dark_mode FROM settings WHERE id = 1", [], |row| {
+                Ok(if row.get(0)? {
+                    Appearance::Dark
+                } else {
+                    Appearance::Light
+                })
+            })
+    }
+
+    pub fn save_appearance(&self, appearance: Appearance) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE settings SET dark_mode = ?1 WHERE id = 1",
+            [appearance == Appearance::Dark],
         )?;
         Ok(())
     }
@@ -577,6 +618,37 @@ fn day_bounds(date: NaiveDate) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_defaults_to_light_and_persists_both_choices() {
+        let path =
+            std::env::temp_dir().join(format!("molo-appearance-{}.sqlite3", uuid::Uuid::new_v4()));
+        {
+            let old_db = Connection::open(&path).unwrap();
+            old_db
+                .execute_batch(
+                    "CREATE TABLE settings (id INTEGER PRIMARY KEY, cutoff INTEGER NOT NULL);
+                 INSERT INTO settings VALUES (1, 12);",
+                )
+                .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.appearance().unwrap(), Appearance::Light);
+        assert_eq!(store.cutoff().unwrap(), 12);
+        store.save_appearance(Appearance::Dark).unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.appearance().unwrap(), Appearance::Dark);
+        store.save_appearance(Appearance::Light).unwrap();
+        drop(store);
+
+        assert_eq!(
+            Store::open(&path).unwrap().appearance().unwrap(),
+            Appearance::Light
+        );
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn idle_exception_can_be_added_for_an_unrecorded_app_and_removed() {

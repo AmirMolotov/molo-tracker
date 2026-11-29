@@ -2,7 +2,7 @@ use super::*;
 use crate::store::Website;
 use crate::websites::parent_domain;
 
-pub(super) fn view(s: &State, compact: bool, cx: &Cx<State>) -> El {
+pub(super) fn view(palette: Appearance, s: &State, compact: bool, cx: &Cx<State>) -> El {
     let query = search_query(&s.website_search);
     let targets = GroupDropTargets::new(s, cx);
     let parents: std::collections::BTreeSet<_> = s
@@ -24,11 +24,14 @@ pub(super) fn view(s: &State, compact: bool, cx: &Cx<State>) -> El {
                 .is_some_and(|name| name.to_lowercase().contains(&query)))
     });
     if matching.clone().next().is_none() {
-        entries = entries.child(empty_message(if s.websites.is_empty() {
-            "Domains appear here after Molo records website activity in Chrome or Firefox."
-        } else {
-            "No websites match this group or search."
-        }));
+        entries = entries.child(empty_message(
+            palette,
+            if s.websites.is_empty() {
+                "Domains appear here after Molo records website activity in Chrome or Firefox."
+            } else {
+                "No websites match this group or search."
+            },
+        ));
     }
     for site in matching {
         let selected = s.website_group_domain.as_ref() == Some(&site.domain);
@@ -47,14 +50,14 @@ pub(super) fn view(s: &State, compact: bool, cx: &Cx<State>) -> El {
                 .label(format!("{}, {}", site.domain, name))
                 .checked(selected)
                 .focusable(true)
-                .focus_ring(2.0, -2.0, color(FOREST))
+                .focus_ring(2.0, -2.0, palette.color(ACCENT))
                 .min_h(44.0)
                 .px(8.0)
                 .center_y()
                 .gap(8.0)
                 .radius(8.0)
-                .fill(color(if selected { 0xddebd6 } else { SURFACE }))
-                .hover(color(BASE))
+                .fill(palette.color(if selected { SELECTED } else { SURFACE }))
+                .hover(palette.color(BASE))
                 .motion(motion::SNAPPY)
                 .offset(0.0, if lifted { -2.0 } else { 0.0 })
                 .opacity(if lifted { 0.56 } else { 1.0 })
@@ -64,16 +67,17 @@ pub(super) fn view(s: &State, compact: bool, cx: &Cx<State>) -> El {
                         .grow(1.0)
                         .gap(2.0)
                         .child(
-                            label(&site.domain, BODY, color(INK))
+                            label(&site.domain, BODY, palette.color(INK))
                                 .truncate()
                                 .help_when_truncated(&site.domain),
                         )
                         .children(
-                            whole_domain.then(|| label("All subdomains", LABEL, color(MUTED))),
+                            whole_domain
+                                .then(|| label("All subdomains", LABEL, palette.color(MUTED))),
                         ),
                 )
                 .child(
-                    label(name, LABEL, color(MUTED))
+                    label(name, LABEL, palette.color(MUTED))
                         .max_w(112.0)
                         .truncate()
                         .help_when_truncated(name),
@@ -87,14 +91,16 @@ pub(super) fn view(s: &State, compact: bool, cx: &Cx<State>) -> El {
                 .on_drag(drag),
         );
     }
-    let list = panel()
+    let list = panel(palette)
         .grow(1.0)
         .min_w(0.0)
         .child(empty_message(
+            palette,
             "Drag a website onto a group. Drag the main domain to move all its subdomains.",
         ))
-        .child(group_folders(s))
+        .child(group_folders(palette, s))
         .child(search_field(
+            palette,
             "settings-website-search",
             "Search domains or groups",
             &s.website_search,
@@ -113,46 +119,57 @@ pub(super) fn view(s: &State, compact: bool, cx: &Cx<State>) -> El {
         .websites
         .iter()
         .find(|site| s.website_group_domain.as_ref() == Some(&site.domain));
-    let mut editor = panel().key("website-settings-group").grow(1.0).min_w(0.0);
+    let mut editor = panel(palette)
+        .key("website-settings-group")
+        .grow(1.0)
+        .min_w(0.0);
     editor = match selected {
-        Some(site) => editor.child(group_editor(s, site)),
-        None => editor.child(empty_message("Select a domain to edit its group.")),
+        Some(site) => editor.child(group_editor(palette, s, site)),
+        None => editor.child(empty_message(palette, "Select a domain to edit its group.")),
     };
-    editor = editor.children(s.website_notice.as_deref().map(empty_message));
+    editor = editor.children(
+        s.website_notice
+            .as_deref()
+            .map(|message| empty_message(palette, message)),
+    );
     let layout = if compact { col() } else { row().items_start() };
     layout.gap(14.0).child(list).child(editor)
 }
 
-fn group_editor(s: &State, site: &Website) -> El {
+fn group_editor(palette: Appearance, s: &State, site: &Website) -> El {
     let inherited = (!site.has_assignment && site.group.is_some())
         .then(|| parent_domain(&site.domain))
         .flatten();
     col()
         .gap(9.0)
-        .child(heading(&site.domain, 2).wrap())
+        .child(heading(palette, &site.domain, 2).wrap())
+        .children(site.parent.is_none().then(|| {
+            empty_message(
+                palette,
+                "Group changes apply to this domain and all its subdomains.",
+            )
+        }))
         .children(
-            site.parent.is_none().then(|| {
-                empty_message("Group changes apply to this domain and all its subdomains.")
+            inherited.map(|parent| {
+                empty_message(palette, &format!("Inherits its group from {parent}."))
             }),
         )
-        .children(
-            inherited.map(|parent| empty_message(&format!("Inherits its group from {parent}."))),
-        )
-        .child(label("Group name", BODY, color(MUTED)))
+        .child(label("Group name", BODY, palette.color(MUTED)))
         .child(
             el().w_full()
                 .h(44.0)
                 .px(10.0)
                 .center_y()
                 .radius(8.0)
-                .border(1.0, color(LINE))
-                .fill(color(BASE))
+                .border(1.0, palette.color(LINE))
+                .fill(palette.color(BASE))
                 .child(
                     text_input(&s.website_group_input, BODY)
                         .key("website-group-input")
                         .label("Group name")
                         .single_line()
-                        .color(color(INK))
+                        .color(palette.color(INK))
+                        .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
                         .w_full()
                         .on_edit(|s: &mut State| &mut s.website_group_input)
                         .on_submit(|s: &mut State, _| s.save_website_group()),
@@ -163,6 +180,7 @@ fn group_editor(s: &State, site: &Website) -> El {
                 .gap(8.0)
                 .flex_wrap()
                 .child(button(
+                    palette,
                     "save-website-group",
                     "Save group",
                     true,
@@ -174,6 +192,7 @@ fn group_editor(s: &State, site: &Website) -> El {
                 .children((!s.folders.is_empty()).then(|| {
                     let domain = site.domain.clone();
                     button(
+                        palette,
                         "choose-website-group",
                         "Choose existing",
                         false,
@@ -199,13 +218,21 @@ fn group_editor(s: &State, site: &Website) -> El {
                     )
                 }))
                 .children(site.group.as_ref().map(|_| {
-                    button("ungroup-website", "Ungroup", false, false, |s, _| {
-                        s.update_website_group(Some(""));
-                    })
+                    button(
+                        palette,
+                        "ungroup-website",
+                        "Ungroup",
+                        false,
+                        false,
+                        |s, _| {
+                            s.update_website_group(Some(""));
+                        },
+                    )
                 }))
                 .children(
                     (site.has_assignment && parent_domain(&site.domain).is_some()).then(|| {
                         button(
+                            palette,
                             "inherit-website-group",
                             "Use parent group",
                             false,

@@ -30,6 +30,8 @@ Chrome and Firefox sessions start collapsed in the timetable. Expand a session t
 
 In **Settings**, **Timetable cutoff** starts at 5 seconds. Shorter sessions remain in daily totals and the usage chart. Set the cutoff to 0 to show all sessions. Select one app under **App aliases and groups** to rename it in the chart and timetable. Save a blank alias to restore the original name.
 
+Choose **Light** or **Dark** under **Settings → Appearance**. Molo remembers the choice on this PC.
+
 ## Reports
 
 In **Settings → App aliases and groups**, create a group such as **Games**. Ctrl-click to add or remove individual apps from the selection. Shift-click selects the range from your last selection anchor. Drag a selected app onto a group to move the whole selection, or enter a group name and choose **Move to group**. Drop apps on **Ungrouped** to remove their grouping. Each app can belong to one group, and reports apply current group membership to existing activity.

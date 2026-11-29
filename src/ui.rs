@@ -8,21 +8,14 @@ use rune::{
     text, text_input,
 };
 
-use crate::store::Session;
+use crate::store::{Appearance, Session};
 use crate::{GroupEdit, Screen, State};
 
 mod reports;
 mod website_settings;
 
-const BASE: u32 = 0xe9ebe5;
-const SURFACE: u32 = 0xf7f8f3;
-const LINE: u32 = 0xd4d9ce;
-const INK: u32 = 0x192920;
-const MUTED: u32 = 0x4e6155;
-const FOREST: u32 = 0x193d30;
-const LIME: u32 = 0xdcf5a0;
-const PALE: u32 = 0xbfd1c1;
-const PAPER: u32 = 0xf3f7ec;
+mod palette;
+use palette::*;
 
 const BODY: TextStyle = TextStyle::new(14.0, 450.0);
 const LABEL: TextStyle = TextStyle::new(11.0, 620.0).mono().tracking(0.7);
@@ -31,40 +24,37 @@ const TITLE: TextStyle = TextStyle::new(27.0, 560.0).tracking(-0.9);
 const SETTINGS_WIDTH: f32 = 920.0;
 const SETTINGS_SECTION_INSET: f32 = 12.0;
 
-fn color(rgb: u32) -> Color {
-    let channel = |shift: u32| rune::theme::srgb_decode(((rgb >> shift) & 255) as f32 / 255.0);
-    Color {
-        r: channel(16),
-        g: channel(8),
-        b: channel(0),
-        a: 1.0,
-    }
+pub(crate) fn caption_colors(appearance: Appearance) -> Option<(u32, u32)> {
+    (appearance == Appearance::Dark).then(|| (appearance.rgb(SURFACE), appearance.rgb(INK)))
 }
 
 fn label(value: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(value).font(style).color(color)
 }
 
-fn heading(value: &str, level: u32) -> El {
+fn heading(palette: Appearance, value: &str, level: u32) -> El {
     let style = if level == 1 {
         TextStyle::new(38.0, 550.0).tracking(-1.5)
     } else {
         TITLE
     };
-    label(value, style, color(INK)).role("heading").level(level)
+    label(value, style, palette.color(INK))
+        .role("heading")
+        .level(level)
 }
 
-fn panel() -> El {
+fn panel(palette: Appearance) -> El {
     col()
         .min_w(0.0)
         .padding(22.0)
         .gap(14.0)
         .radius(15.0)
-        .fill(color(SURFACE))
-        .border(1.0, color(LINE))
+        .fill(palette.color(SURFACE))
+        .border(1.0, palette.color(LINE))
 }
 
 fn button(
+    palette: Appearance,
     key: &str,
     name: &str,
     selected: bool,
@@ -77,23 +67,34 @@ fn button(
         .label(name)
         .disabled(disabled)
         .focusable(!disabled)
-        .focus_ring(2.0, 2.0, color(FOREST))
+        .focus_ring(2.0, 2.0, palette.color(ACCENT))
         .center()
         .h(44.0)
         .min_w(0.0)
         .px(13.0)
         .radius(9.0)
-        .border(1.0, if selected { color(FOREST) } else { color(LINE) })
+        .border(
+            1.0,
+            if selected {
+                palette.color(FOREST)
+            } else {
+                palette.color(LINE)
+            },
+        )
         .fill(if selected {
-            color(FOREST)
+            palette.color(FOREST)
         } else {
-            color(SURFACE)
+            palette.color(SURFACE)
         })
         .child(
             label(
                 name,
                 BODY,
-                if selected { color(PAPER) } else { color(MUTED) },
+                if selected {
+                    palette.color(PAPER)
+                } else {
+                    palette.color(MUTED)
+                },
             )
             .min_w(0.0)
             .truncate()
@@ -102,9 +103,9 @@ fn button(
     if !disabled {
         node = node
             .hover(if selected {
-                color(0x2b5543)
+                palette.color(FOREST_HOVER)
             } else {
-                color(0xe0e9da)
+                palette.color(BUTTON_HOVER)
             })
             .motion(motion::SNAPPY)
             .on_press_tx(f);
@@ -114,17 +115,18 @@ fn button(
     node
 }
 
-fn separator() -> El {
-    el().w_full().h(1.0).fill(color(LINE))
+fn separator(palette: Appearance) -> El {
+    el().w_full().h(1.0).fill(palette.color(LINE))
 }
 
 fn search_field(
+    palette: Appearance,
     key: &str,
     hint: &str,
     edit: &TextEdit,
     access: fn(&mut State) -> &mut TextEdit,
 ) -> El {
-    let accent = color(FOREST);
+    let accent = palette.color(ACCENT);
     let field = key.to_owned();
     let searching = !edit.text.is_empty();
     let style = if searching {
@@ -139,14 +141,14 @@ fn search_field(
         .radius(7.0)
         .center_y()
         .gap(10.0)
-        .fill(color(BASE))
-        .border(1.0, color(0xaab8aa))
+        .fill(palette.color(BASE))
+        .border(1.0, palette.color(INPUT_LINE))
         .focus_within_ring(2.0, 1.0, accent)
         .child(
             el().size(34.0, 34.0)
                 .ml(4.0)
                 .radius(4.0)
-                .fill(color(0xddebd6))
+                .fill(palette.color(SELECTED))
                 .center()
                 .child(
                     el().size(17.0, 17.0).a11y_hidden().shape(
@@ -179,9 +181,9 @@ fn search_field(
                 .single_line()
                 .min_w(0.0)
                 .grow(1.0)
-                .color(color(INK))
-                .placeholder(hint, color(MUTED))
-                .caret(accent, color(0xc1daa9))
+                .color(palette.color(INK))
+                .placeholder(hint, palette.color(MUTED))
+                .caret(accent, palette.color(HIGHLIGHT))
                 .on_edit(access)
                 .on_input_key(move |s, event, _| {
                     if event.key == Key::Escape && !access(s).text.is_empty() {
@@ -203,7 +205,7 @@ fn search_field(
                 .focusable(true)
                 .focus_ring(2.0, -3.0, accent)
                 .radius(6.0)
-                .hover(color(0xddebd6))
+                .hover(palette.color(SELECTED))
                 .on_press_tx(move |s: &mut State, tx| {
                     *access(s) = TextEdit::new("");
                     tx.focus(&field, true);
@@ -266,25 +268,36 @@ pub fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-fn empty_message(message: &str) -> El {
-    label(message, BODY, color(MUTED)).wrap()
+fn empty_message(palette: Appearance, message: &str) -> El {
+    label(message, BODY, palette.color(MUTED)).wrap()
 }
 
-fn app_color(key: &str) -> Color {
-    let colors = [0x315f49, 0x606f32, 0x3f7078, 0x926344, 0x73594d, 0x546b52];
+fn app_color(palette: Appearance, key: &str) -> Color {
+    let colors = [
+        Swatch(0x315f49, 0x76ad8b),
+        Swatch(0x606f32, 0xabba72),
+        Swatch(0x3f7078, 0x72b7c3),
+        Swatch(0x926344, 0xd89262),
+        Swatch(0x73594d, 0xc8988b),
+        Swatch(0x546b52, 0x92c38a),
+    ];
     let mut hash = DefaultHasher::new();
     key.hash(&mut hash);
-    color(colors[hash.finish() as usize % colors.len()])
+    palette.color(colors[hash.finish() as usize % colors.len()])
 }
 
-fn app_mark(state: &State, key: &str) -> El {
+fn app_mark(palette: Appearance, state: &State, key: &str) -> El {
     let mark = el().size(18.0, 18.0).center();
     if let Some(icon) = state.icon(key)
         && icon.size().is_some()
     {
         return mark.pixels(icon.pixels());
     }
-    mark.child(el().size(8.0, 8.0).radius(4.0).fill(app_color(key)))
+    mark.child(
+        el().size(8.0, 8.0)
+            .radius(4.0)
+            .fill(app_color(palette, key)),
+    )
 }
 
 fn duration(ms: i64) -> String {
@@ -305,7 +318,7 @@ fn time(ms: i64) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
-fn activity(s: &State, compact: bool) -> El {
+fn activity(palette: Appearance, s: &State, compact: bool) -> El {
     let mut by_app = BTreeMap::new();
     for part in crate::store::covered(&s.sessions) {
         let session = part.session;
@@ -328,6 +341,7 @@ fn activity(s: &State, compact: bool) -> El {
         .gap(6.0)
         .center_y()
         .child(button(
+            palette,
             "previous",
             "Previous",
             false,
@@ -339,6 +353,7 @@ fn activity(s: &State, compact: bool) -> El {
             },
         ))
         .child(button(
+            palette,
             "today",
             "Today",
             s.day == s.today,
@@ -347,11 +362,18 @@ fn activity(s: &State, compact: bool) -> El {
                 s.select_day(s.today);
             },
         ))
-        .child(button("next", "Next", false, s.day >= s.today, |s, _| {
-            if let Some(day) = s.day.checked_add_days(Days::new(1)) {
-                s.select_day(day);
-            }
-        }));
+        .child(button(
+            palette,
+            "next",
+            "Next",
+            false,
+            s.day >= s.today,
+            |s, _| {
+                if let Some(day) = s.day.checked_add_days(Days::new(1)) {
+                    s.select_day(day);
+                }
+            },
+        ));
     let day_row = if compact {
         col().gap(8.0)
     } else {
@@ -362,8 +384,8 @@ fn activity(s: &State, compact: bool) -> El {
             col()
                 .min_w(0.0)
                 .grow(1.0)
-                .child(heading("Activity", 1))
-                .child(label(date, BODY, color(MUTED)).wrap()),
+                .child(heading(palette, "Activity", 1))
+                .child(label(date, BODY, palette.color(MUTED)).wrap()),
         )
         .child(date_controls);
 
@@ -374,25 +396,25 @@ fn activity(s: &State, compact: bool) -> El {
         .padding(24.0)
         .gap(13.0)
         .radius(15.0)
-        .fill(color(FOREST))
-        .child(label("FOCUS TIME", LABEL, color(PALE)))
+        .fill(palette.color(FOREST))
+        .child(label("FOCUS TIME", LABEL, palette.color(PALE)))
         .child(label(
             duration(total),
             TextStyle::new(if compact { 48.0 } else { 55.0 }, 530.0).tracking(-3.0),
-            color(LIME),
+            palette.color(LIME),
         ))
         .child(label(
             format!("{} apps  /  {} sessions", apps.len(), s.sessions.len()),
             BODY,
-            color(PAPER),
+            palette.color(PAPER),
         ))
         .child(el().min_h(12.0).grow(1.0))
-        .child(el().w_full().h(1.0).fill(color(0x477056)))
+        .child(el().w_full().h(1.0).fill(palette.color(FEATURE_LINE)))
         .child(
             label(
                 comparison(total, s.prior_total, s.day == s.today),
                 BODY,
-                color(PALE),
+                palette.color(PALE),
             )
             .wrap(),
         );
@@ -413,48 +435,55 @@ fn activity(s: &State, compact: bool) -> El {
                         .w_full()
                         .gap(10.0)
                         .center_y()
-                        .child(app_mark(s, key))
+                        .child(app_mark(palette, s, key))
                         .child(
-                            label(app.label(), BODY, color(INK))
+                            label(app.label(), BODY, palette.color(INK))
                                 .min_w(0.0)
                                 .grow(1.0)
                                 .truncate(),
                         )
-                        .child(label(duration(ms), TIME, color(MUTED))),
+                        .child(label(duration(ms), TIME, palette.color(MUTED))),
                 )
                 .child(
-                    el().w_full().h(6.0).radius(3.0).fill(color(BASE)).child(
-                        el().key("value")
-                            .w_frac(ratio)
-                            .h(6.0)
-                            .radius(3.0)
-                            .fill(app_color(key))
-                            .motion(motion::SNAPPY),
-                    ),
+                    el().w_full()
+                        .h(6.0)
+                        .radius(3.0)
+                        .fill(palette.color(BASE))
+                        .child(
+                            el().key("value")
+                                .w_frac(ratio)
+                                .h(6.0)
+                                .radius(3.0)
+                                .fill(app_color(palette, key))
+                                .motion(motion::SNAPPY),
+                        ),
                 ),
         );
     }
-    let chart = panel()
+    let chart = panel(palette)
         .key("usage-chart")
         .grow(1.45)
-        .child(heading("Usage by app", 2))
+        .child(heading(palette, "Usage by app", 2))
         .child(search_field(
+            palette,
             "chart-search",
             "Search apps",
             &s.chart_search,
             |s| &mut s.chart_search,
         ))
         .child(if s.sessions.is_empty() {
-            col().h(118.0).gap(12.0).child(separator()).child(
+            col().h(118.0).gap(12.0).child(separator(palette)).child(
                 label(
                     "App totals will appear here after a focus session.",
                     BODY,
-                    color(MUTED),
+                    palette.color(MUTED),
                 )
                 .wrap(),
             )
         } else if !has_match {
-            col().h(118.0).child(empty_message("No matching apps."))
+            col()
+                .h(118.0)
+                .child(empty_message(palette, "No matching apps."))
         } else {
             col()
                 .key("chart-scroll")
@@ -478,16 +507,17 @@ fn activity(s: &State, compact: bool) -> El {
         .gap(16.0)
         .child(day_row)
         .child(overview)
-        .child(timetable(s, compact))
+        .child(timetable(palette, s, compact))
 }
 
-fn aliases_and_groups(s: &State, compact: bool, cx: &Cx<State>) -> El {
+fn aliases_and_groups(palette: Appearance, s: &State, compact: bool, cx: &Cx<State>) -> El {
     let tabs = row()
         .gap(6.0)
         .role("group")
         .label("Group settings")
         .child(
             button(
+                palette,
                 "manage-apps",
                 "Apps",
                 !s.settings_websites,
@@ -501,6 +531,7 @@ fn aliases_and_groups(s: &State, compact: bool, cx: &Cx<State>) -> El {
         )
         .child(
             button(
+                palette,
                 "manage-websites",
                 "Websites",
                 s.settings_websites,
@@ -517,16 +548,16 @@ fn aliases_and_groups(s: &State, compact: bool, cx: &Cx<State>) -> El {
         .key("aliases-content")
         .w_full()
         .gap(12.0)
-        .child(heading("App aliases and groups", 2))
+        .child(heading(palette, "App aliases and groups", 2))
         .child(tabs)
         .child(if s.settings_websites {
-            website_settings::view(s, compact, cx)
+            website_settings::view(palette, s, compact, cx)
         } else {
-            aliases(s, compact, cx)
+            aliases(palette, s, compact, cx)
         })
 }
 
-fn aliases(s: &State, compact: bool, cx: &Cx<State>) -> El {
+fn aliases(palette: Appearance, s: &State, compact: bool, cx: &Cx<State>) -> El {
     let targets = GroupDropTargets::new(s, cx);
     let mut entries = col().key("app-rows").w_full().gap(3.0);
     for app in s.visible_apps() {
@@ -542,36 +573,39 @@ fn aliases(s: &State, compact: bool, cx: &Cx<State>) -> El {
                 .role("button")
                 .label(&name)
                 .focusable(true)
-                .focus_ring(2.0, 2.0, color(FOREST))
+                .focus_ring(2.0, 2.0, palette.color(ACCENT))
                 .min_h(44.0)
                 .px(10.0)
                 .gap(9.0)
                 .center_y()
                 .radius(8.0)
-                .fill(color(if selected { 0xddebd6 } else { SURFACE }))
-                .hover(color(if selected { 0xcfe2c9 } else { BASE }))
+                .fill(palette.color(if selected { SELECTED } else { SURFACE }))
+                .hover(palette.color(if selected { SELECTED_HOVER } else { BASE }))
                 .motion(motion::SNAPPY)
                 .offset(0.0, if lifted { -2.0 } else { 0.0 })
                 .opacity(if lifted { 0.56 } else { 1.0 })
-                .child(app_mark(s, &key))
+                .child(app_mark(palette, s, &key))
                 .on_press_tx(move |s: &mut State, tx| {
                     let mods = tx.mods();
                     s.select(&key, mods.ctrl, mods.shift);
                 })
                 .on_drag(drag)
                 .child(
-                    label(name, BODY, color(INK))
+                    label(name, BODY, palette.color(INK))
                         .grow(1.0)
                         .min_w(0.0)
                         .truncate(),
                 )
-                .children(
-                    group.map(|name| label(name, LABEL, color(MUTED)).max_w(110.0).truncate()),
-                ),
+                .children(group.map(|name| {
+                    label(name, LABEL, palette.color(MUTED))
+                        .max_w(110.0)
+                        .truncate()
+                })),
         );
     }
     if s.visible_apps().next().is_none() {
         entries = entries.child(empty_message(
+            palette,
             if search_query(&s.folder_search).is_empty() {
                 "No apps in this group."
             } else {
@@ -579,50 +613,57 @@ fn aliases(s: &State, compact: bool, cx: &Cx<State>) -> El {
             },
         ));
     }
-    let list = panel().key("app-list").grow(1.0)
-        .child(label("Ctrl-click to toggle apps or Shift-click to select a range. Drop selected apps on a group.", BODY, color(MUTED)).wrap())
-        .child(group_folders(s))
-        .children(s.folder.as_ref().and_then(|key| s.folders.get(key)).map(|name| folder_editor(s, name)))
-        .children(s.folder_notice.as_ref().map(|message| label(message, BODY, color(FOREST)).wrap()))
-        .child(search_field("folder-search", "Search apps in this group", &s.folder_search, |s| &mut s.folder_search))
+    let list = panel(palette).key("app-list").grow(1.0)
+        .child(label("Ctrl-click to toggle apps or Shift-click to select a range. Drop selected apps on a group.", BODY, palette.color(MUTED)).wrap())
+        .child(group_folders(palette, s))
+        .children(s.folder.as_ref().and_then(|key| s.folders.get(key)).map(|name| folder_editor(palette, s, name)))
+        .children(s.folder_notice.as_ref().map(|message| label(message, BODY, palette.color(ACCENT)).wrap()))
+        .child(search_field(palette, "folder-search", "Search apps in this group", &s.folder_search, |s| &mut s.folder_search))
         .child(col().key("folder-apps").w_full().h(if compact { 210.0 } else { 298.0 })
             .scroll(ScrollSpec { stick_bottom: false }).child(entries));
 
-    let mut editor = panel()
-        .key("alias-editor")
-        .grow(1.0)
-        .child(heading("App settings", 2));
+    let mut editor =
+        panel(palette)
+            .key("alias-editor")
+            .grow(1.0)
+            .child(heading(palette, "App settings", 2));
     if let Some(app) = &s.selected {
         editor = editor
-            .child(label(&app.name, BODY, color(MUTED)).wrap())
-            .child(label("ALIAS", LABEL, color(MUTED)))
+            .child(label(&app.name, BODY, palette.color(MUTED)).wrap())
+            .child(label("ALIAS", LABEL, palette.color(MUTED)))
             .child(
                 el().w_full()
                     .h(44.0)
                     .px(10.0)
                     .center_y()
                     .radius(8.0)
-                    .border(1.0, color(LINE))
-                    .fill(color(BASE))
+                    .border(1.0, palette.color(LINE))
+                    .fill(palette.color(BASE))
                     .child(
                         text_input(&s.alias, BODY)
                             .key("alias-input")
                             .label("Application alias")
-                            .color(color(INK))
+                            .color(palette.color(INK))
+                            .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
                             .w_full()
                             .on_edit(|s: &mut State| &mut s.alias)
                             .on_submit(|s: &mut State, _| s.save_alias()),
                     ),
             )
-            .child(button("save-alias", "Save alias", true, false, |s, _| {
-                s.save_alias()
-            }))
-            .child(separator());
+            .child(button(
+                palette,
+                "save-alias",
+                "Save alias",
+                true,
+                false,
+                |s, _| s.save_alias(),
+            ))
+            .child(separator(palette));
     } else if !s.selection.is_empty() {
         editor = editor.child(label(
             format!("{} selected", crate::app_count(s.selection.len())),
             BODY,
-            color(MUTED),
+            palette.color(MUTED),
         ));
     }
     let hidden = s.selection.len()
@@ -634,7 +675,7 @@ fn aliases(s: &State, compact: bool, cx: &Cx<State>) -> El {
             label(
                 format!("{} selected outside this search", crate::app_count(hidden)),
                 BODY,
-                color(MUTED),
+                palette.color(MUTED),
             )
             .wrap(),
         );
@@ -645,48 +686,58 @@ fn aliases(s: &State, compact: bool, cx: &Cx<State>) -> El {
         "Move to group"
     };
     editor = editor
-        .child(label("GROUP NAME", LABEL, color(MUTED)))
+        .child(label("GROUP NAME", LABEL, palette.color(MUTED)))
         .child(
             el().w_full()
                 .h(44.0)
                 .px(10.0)
                 .center_y()
                 .radius(8.0)
-                .border(1.0, color(LINE))
-                .fill(color(BASE))
+                .border(1.0, palette.color(LINE))
+                .fill(palette.color(BASE))
                 .child(
                     text_input(&s.group_input, BODY)
                         .key("group-input")
                         .label("Group name")
-                        .color(color(INK))
+                        .color(palette.color(INK))
+                        .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
                         .w_full()
                         .on_edit(|s: &mut State| &mut s.group_input)
                         .on_submit(|s: &mut State, _| s.save_group()),
                 ),
         )
-        .child(button("save-group", action, true, false, |s, _| {
-            s.save_group()
-        }));
+        .child(button(
+            palette,
+            "save-group",
+            action,
+            true,
+            false,
+            |s, _| s.save_group(),
+        ));
     if let Some(message) = &s.notice {
-        editor = editor.child(label(message, BODY, color(FOREST)).wrap());
+        editor = editor.child(label(message, BODY, palette.color(ACCENT)).wrap());
     }
     let split = if compact { col() } else { row().items_start() };
     split.w_full().gap(14.0).child(list).child(editor)
 }
 
-fn folder_editor(s: &State, folder: &str) -> El {
+fn folder_editor(palette: Appearance, s: &State, folder: &str) -> El {
     let name = folder.to_owned();
     let bar = row().center_y().gap(8.0).child(
-        label(folder, TextStyle::new(16.0, 650.0), color(INK))
+        label(folder, TextStyle::new(16.0, 650.0), palette.color(INK))
             .grow(1.0)
             .min_w(0.0)
             .truncate()
             .help_when_truncated(folder),
     );
-    let editor = col().key("folder-editor").gap(10.0).child(separator());
+    let editor = col()
+        .key("folder-editor")
+        .gap(10.0)
+        .child(separator(palette));
     let editor = match s.group_edit {
         None => editor.child(
             bar.child(group_action(
+                palette,
                 "rename-folder",
                 "Rename",
                 "Rename group",
@@ -700,6 +751,7 @@ fn folder_editor(s: &State, folder: &str) -> El {
                 },
             ))
             .child(group_action(
+                palette,
                 "delete-folder",
                 "Delete",
                 "Delete group",
@@ -721,15 +773,16 @@ fn folder_editor(s: &State, folder: &str) -> El {
                         .px(10.0)
                         .center_y()
                         .radius(8.0)
-                        .border(1.0, color(LINE))
-                        .fill(color(BASE))
-                        .focus_within_ring(2.0, 1.0, color(FOREST))
+                        .border(1.0, palette.color(LINE))
+                        .fill(palette.color(BASE))
+                        .focus_within_ring(2.0, 1.0, palette.color(ACCENT))
                         .child(
                             text_input(&s.folder_name, BODY)
                                 .key("folder-name-input")
                                 .label("New name for the selected group")
                                 .single_line()
-                                .color(color(INK))
+                                .color(palette.color(INK))
+                                .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
                                 .w_full()
                                 .on_edit(|s: &mut State| &mut s.folder_name)
                                 .on_submit(save_group_name),
@@ -742,6 +795,7 @@ fn folder_editor(s: &State, folder: &str) -> El {
                         .gap(8.0)
                         .flex_wrap()
                         .child(button(
+                            palette,
                             "cancel-folder-rename",
                             "Cancel",
                             false,
@@ -753,6 +807,7 @@ fn folder_editor(s: &State, folder: &str) -> El {
                             },
                         ))
                         .child(button(
+                            palette,
                             "save-folder-name",
                             "Save name",
                             true,
@@ -768,7 +823,7 @@ fn folder_editor(s: &State, folder: &str) -> El {
                     label(
                         "Its apps will move to Ungrouped. Their activity history will be kept.",
                         BODY,
-                        color(MUTED),
+                        palette.color(MUTED),
                     )
                     .wrap(),
                 )
@@ -779,6 +834,7 @@ fn folder_editor(s: &State, folder: &str) -> El {
                         .gap(8.0)
                         .flex_wrap()
                         .child(button(
+                            palette,
                             "cancel-folder-delete",
                             "Cancel",
                             false,
@@ -790,6 +846,7 @@ fn folder_editor(s: &State, folder: &str) -> El {
                             },
                         ))
                         .child(group_action(
+                            palette,
                             "confirm-folder-delete",
                             "Delete group",
                             "Confirm group deletion",
@@ -805,7 +862,7 @@ fn folder_editor(s: &State, folder: &str) -> El {
                 ),
         ),
     };
-    editor.child(separator())
+    editor.child(separator(palette))
 }
 
 fn save_group_name(s: &mut State, tx: &mut Tx) {
@@ -816,6 +873,7 @@ fn save_group_name(s: &mut State, tx: &mut Tx) {
 }
 
 fn group_action(
+    palette: Appearance,
     key: &str,
     title: &str,
     accessible_name: &str,
@@ -824,13 +882,13 @@ fn group_action(
     on_press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let (ink, fill, border, hover) = if confirm {
-        (0xffffff, 0xa12b2b, 0xa12b2b, 0x852121)
+        (WHITE, DANGER_ACTIVE, DANGER_ACTIVE, DANGER_ACTIVE_HOVER)
     } else if delete {
-        (0x902626, 0xf9ece8, 0xe3b0a9, 0xf3d9d4)
+        (DANGER_INK, DANGER_BASE, DANGER_LINE, DANGER_HOVER)
     } else {
-        (FOREST, BASE, LINE, 0xddebd6)
+        (ACCENT, BASE, LINE, SELECTED)
     };
-    let ink = color(ink);
+    let ink = palette.color(ink);
     let shape = if delete {
         rune::Shape::new()
             .stroke(vec![[3.0, 5.0], [15.0, 5.0]], 1.5, ink)
@@ -865,16 +923,20 @@ fn group_action(
         .role("button")
         .label(accessible_name)
         .focusable(true)
-        .focus_ring(2.0, 2.0, color(if delete { 0x902626 } else { FOREST }))
+        .focus_ring(
+            2.0,
+            2.0,
+            palette.color(if delete { DANGER_INK } else { ACCENT }),
+        )
         .center()
         .gap(6.0)
         .h(44.0)
         .min_w(88.0)
         .px(10.0)
         .radius(8.0)
-        .fill(color(fill))
-        .border(1.0, color(border))
-        .hover(color(hover))
+        .fill(palette.color(fill))
+        .border(1.0, palette.color(border))
+        .hover(palette.color(hover))
         .motion(motion::SNAPPY)
         .on_press_tx(on_press)
         .child(
@@ -974,7 +1036,7 @@ fn open_group_filter(s: &mut State, tx: &mut Tx, key: Option<String>) {
     }
 }
 
-fn group_folders(s: &State) -> El {
+fn group_folders(palette: Appearance, s: &State) -> El {
     let (all, filter) = if s.settings_websites {
         ("All websites", &s.website_folder)
     } else {
@@ -985,6 +1047,7 @@ fn group_folders(s: &State) -> El {
         .gap(6.0)
         .flex_wrap()
         .child(button(
+            palette,
             "folder-all",
             all,
             filter.is_none(),
@@ -993,15 +1056,15 @@ fn group_folders(s: &State) -> El {
                 open_group_filter(s, tx, None);
             },
         ))
-        .child(folder_button(s, "", "Ungrouped"))
+        .child(folder_button(palette, s, "", "Ungrouped"))
         .children(
             s.folders
                 .iter()
-                .map(|(key, name)| folder_button(s, key, name)),
+                .map(|(key, name)| folder_button(palette, s, key, name)),
         )
 }
 
-fn folder_button(s: &State, key: &str, name: &str) -> El {
+fn folder_button(palette: Appearance, s: &State, key: &str, name: &str) -> El {
     let filter = if s.settings_websites {
         &s.website_folder
     } else {
@@ -1014,13 +1077,13 @@ fn folder_button(s: &State, key: &str, name: &str) -> El {
         .and_then(|drag| drag.target.as_deref())
         == Some(key);
     let key = key.to_owned();
-    let ink = color(if selected { PAPER } else { FOREST });
+    let ink = palette.color(if selected { PAPER } else { ACCENT });
     row()
         .key(format!("folder:{key}"))
         .role("button")
         .label(name)
         .focusable(true)
-        .focus_ring(2.0, 2.0, color(FOREST))
+        .focus_ring(2.0, 2.0, palette.color(ACCENT))
         .h(44.0)
         .max_w(230.0)
         .min_w(0.0)
@@ -1028,14 +1091,14 @@ fn folder_button(s: &State, key: &str, name: &str) -> El {
         .center_y()
         .gap(7.0)
         .radius(8.0)
-        .fill(color(if over {
-            0xc1daa9
+        .fill(palette.color(if over {
+            HIGHLIGHT
         } else if selected {
             FOREST
         } else {
             BASE
         }))
-        .hover(color(if selected { 0x2b5543 } else { 0xddebd6 }))
+        .hover(palette.color(if selected { FOREST_HOVER } else { SELECTED }))
         .on_press_tx(move |s: &mut State, tx| {
             open_group_filter(s, tx, Some(key.clone()));
         })
@@ -1053,7 +1116,7 @@ fn folder_button(s: &State, key: &str, name: &str) -> El {
         )
 }
 
-fn drag_ghost(s: &State, viewport: [f32; 2]) -> Option<El> {
+fn drag_ghost(palette: Appearance, s: &State, viewport: [f32; 2]) -> Option<El> {
     let drag = s.drag_preview.as_ref()?;
     let (name, count) = if s.settings_websites {
         (drag.source.as_str(), 1)
@@ -1088,39 +1151,45 @@ fn drag_ghost(s: &State, viewport: [f32; 2]) -> Option<El> {
             .gap(8.0)
             .center_y()
             .radius(10.0)
-            .fill(color(FOREST))
+            .fill(palette.color(FOREST))
             .border(
                 1.0,
-                color(if drag.target.is_some() {
+                palette.color(if drag.target.is_some() {
                     LIME
                 } else {
-                    0x52735d
+                    DRAG_LINE
                 }),
             )
-            .shadow(6.0, 14.0, color(INK).alpha(0.28))
+            .shadow(6.0, 14.0, palette.color(INK).alpha(0.28))
             .inert()
             .a11y_hidden()
-            .children((!s.settings_websites).then(|| app_mark(s, &drag.source)))
+            .children((!s.settings_websites).then(|| app_mark(palette, s, &drag.source)))
             .child(
-                label(name, BODY, color(PAPER))
+                label(name, BODY, palette.color(PAPER))
                     .grow(1.0)
                     .min_w(0.0)
                     .truncate(),
             )
-            .children((count > 1).then(|| label(crate::app_count(count), LABEL, color(LIME)))),
+            .children(
+                (count > 1).then(|| label(crate::app_count(count), LABEL, palette.color(LIME))),
+            ),
     )
 }
 
-fn checkbox_row(key: impl Into<String>, name: &str, checked: bool) -> El {
+fn checkbox_row(palette: Appearance, key: impl Into<String>, name: &str, checked: bool) -> El {
     let mut checkbox = el()
         .size(18.0, 18.0)
         .radius(4.0)
-        .border(1.0, color(if checked { FOREST } else { MUTED }))
-        .fill(color(if checked { FOREST } else { SURFACE }));
+        .border(1.0, palette.color(if checked { ACCENT } else { MUTED }))
+        .fill(palette.color(if checked { FOREST } else { SURFACE }));
     if checked {
         checkbox = checkbox.shape(
             rune::Shape::new()
-                .stroke(vec![[4.0, 9.0], [7.5, 12.5], [14.0, 5.5]], 1.8, color(LIME))
+                .stroke(
+                    vec![[4.0, 9.0], [7.5, 12.5], [14.0, 5.5]],
+                    1.8,
+                    palette.color(LIME),
+                )
                 .view_box(18.0, 18.0),
         );
     }
@@ -1130,52 +1199,62 @@ fn checkbox_row(key: impl Into<String>, name: &str, checked: bool) -> El {
         .label(name)
         .checked(checked)
         .focusable(true)
-        .focus_ring(2.0, -2.0, color(FOREST))
+        .focus_ring(2.0, -2.0, palette.color(ACCENT))
         .min_h(44.0)
         .px(9.0)
         .gap(9.0)
         .center_y()
         .radius(8.0)
-        .fill(color(if checked { 0xddebd6 } else { SURFACE }))
-        .hover(color(BASE))
+        .fill(palette.color(if checked { SELECTED } else { SURFACE }))
+        .hover(palette.color(BASE))
         .child(checkbox)
         .child(
-            label(name, BODY, color(INK))
+            label(name, BODY, palette.color(INK))
                 .min_w(0.0)
                 .truncate()
                 .help_when_truncated(name),
         )
 }
 
-fn idle_exception_picker(s: &State) -> El {
+fn idle_exception_picker(palette: Appearance, s: &State) -> El {
     let query = search_query(&s.idle_exception_search);
     let mut matches = s.apps.iter().filter(|app| app.matches(&query)).peekable();
     let mut picker = col()
         .key("idle-exception-picker")
         .gap(10.0)
         .child(empty_message(
+            palette,
             "Checked apps keep recording while they’re in the foreground, even when you’re idle.",
         ))
         .child(search_field(
+            palette,
             "idle-exception-search",
             "Find an app",
             &s.idle_exception_search,
             |s| &mut s.idle_exception_search,
         ));
     if matches.peek().is_none() {
-        return picker.child(empty_message(if s.apps.is_empty() {
-            "Open an app to see it here."
-        } else {
-            "No matching apps."
-        }));
+        return picker.child(empty_message(
+            palette,
+            if s.apps.is_empty() {
+                "Open an app to see it here."
+            } else {
+                "No matching apps."
+            },
+        ));
     }
     let mut choices = col().gap(3.0);
     for app in matches {
         let id = app.id.clone();
         let enabled = s.idle_exceptions.contains(&id.key);
         choices = choices.child(
-            checkbox_row(format!("idle-exception:{}", id.key), app.label(), enabled)
-                .on_press(move |s: &mut State| s.toggle_idle_exception(&id)),
+            checkbox_row(
+                palette,
+                format!("idle-exception:{}", id.key),
+                app.label(),
+                enabled,
+            )
+            .on_press(move |s: &mut State| s.toggle_idle_exception(&id)),
         );
     }
     picker = picker.child(
@@ -1190,51 +1269,59 @@ fn idle_exception_picker(s: &State) -> El {
     picker
 }
 
-fn settings(s: &State, compact: bool, cx: &Cx<State>) -> El {
+fn settings(palette: Appearance, s: &State, compact: bool, cx: &Cx<State>) -> El {
     let idle_input = el()
         .w(95.0)
         .h(44.0)
         .px(10.0)
         .center_y()
         .radius(8.0)
-        .border(1.0, color(LINE))
-        .fill(color(BASE))
+        .border(1.0, palette.color(LINE))
+        .fill(palette.color(BASE))
         .child(
             text_input(&s.idle_input, BODY)
                 .key("idle-input")
                 .label("Idle timeout in seconds")
                 .single_line()
-                .color(color(INK))
+                .color(palette.color(INK))
+                .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
                 .w_full()
                 .on_edit(|s: &mut State| &mut s.idle_input)
                 .on_submit(|s: &mut State, _| s.save_idle()),
         );
-    let mut idle = panel().key("idle-settings")
-        .child(heading("Idle detection", 2))
-        .child(label("Pause tracking after this long without mouse or keyboard input. Enter 0 to disable idle detection.", BODY, color(MUTED)).wrap())
+    let mut idle = panel(palette).key("idle-settings")
+        .child(heading(palette, "Idle detection", 2))
+        .child(label("Pause tracking after this long without mouse or keyboard input. Enter 0 to disable idle detection.", BODY, palette.color(MUTED)).wrap())
         .child(row().center_y().gap(8.0).flex_wrap()
-            .child(idle_input).child(label("seconds", BODY, color(MUTED)))
-            .child(button("save-idle", "Save", true, false, |s, _| s.save_idle())));
+            .child(idle_input).child(label("seconds", BODY, palette.color(MUTED)))
+            .child(button(palette, "save-idle", "Save", true, false, |s, _| s.save_idle())));
     if let Some(message) = &s.idle_notice {
-        idle = idle.child(label(message, BODY, color(FOREST)).wrap());
+        idle = idle.child(label(message, BODY, palette.color(ACCENT)).wrap());
     }
     let exceptions = format!("App exceptions ({})", s.idle_exceptions.len());
-    idle = idle.child(separator()).child(
+    idle = idle.child(separator(palette)).child(
         row().child(
-            button("idle-exceptions", &exceptions, false, false, |s, tx| {
-                s.idle_exceptions_open = !s.idle_exceptions_open;
-                if s.idle_exceptions_open {
-                    tx.focus("idle-exception-search", true);
-                }
-            })
+            button(
+                palette,
+                "idle-exceptions",
+                &exceptions,
+                false,
+                false,
+                |s, tx| {
+                    s.idle_exceptions_open = !s.idle_exceptions_open;
+                    if s.idle_exceptions_open {
+                        tx.focus("idle-exception-search", true);
+                    }
+                },
+            )
             .expanded(s.idle_exceptions_open),
         ),
     );
     if s.idle_exceptions_open {
-        idle = idle.child(idle_exception_picker(s));
+        idle = idle.child(idle_exception_picker(palette, s));
     }
     if let Some(message) = &s.idle_exception_error {
-        idle = idle.child(empty_message(message));
+        idle = idle.child(empty_message(palette, message));
     }
     let input = el()
         .w(95.0)
@@ -1242,25 +1329,26 @@ fn settings(s: &State, compact: bool, cx: &Cx<State>) -> El {
         .px(10.0)
         .center_y()
         .radius(8.0)
-        .border(1.0, color(LINE))
-        .fill(color(BASE))
+        .border(1.0, palette.color(LINE))
+        .fill(palette.color(BASE))
         .child(
             text_input(&s.cutoff_input, BODY)
                 .key("cutoff-input")
                 .label("Cutoff in seconds")
-                .color(color(INK))
+                .color(palette.color(INK))
+                .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
                 .w_full()
                 .on_edit(|s: &mut State| &mut s.cutoff_input)
                 .on_submit(|s: &mut State, _| s.save_cutoff()),
         );
-    let mut cutoff = panel().key("cutoff")
-        .child(heading("Timetable cutoff", 2))
-        .child(label("Show sessions that meet this minimum. Shorter sessions still count in totals. Enter 0 to show every session.", BODY, color(MUTED)).wrap())
+    let mut cutoff = panel(palette).key("cutoff")
+        .child(heading(palette, "Timetable cutoff", 2))
+        .child(label("Show sessions that meet this minimum. Shorter sessions still count in totals. Enter 0 to show every session.", BODY, palette.color(MUTED)).wrap())
         .child(row().center_y().gap(8.0)
-            .child(input).child(label("seconds", BODY, color(MUTED)))
-            .child(button("save-cutoff", "Save", true, false, |s, _| s.save_cutoff())));
+            .child(input).child(label("seconds", BODY, palette.color(MUTED)))
+            .child(button(palette, "save-cutoff", "Save", true, false, |s, _| s.save_cutoff())));
     if let Some(message) = &s.cutoff_notice {
-        cutoff = cutoff.child(label(message, BODY, color(FOREST)).wrap());
+        cutoff = cutoff.child(label(message, BODY, palette.color(ACCENT)).wrap());
     }
     // Leave enough scrolling room for the last section to reach the same starting line.
     let last_section_height = cx.layout_size("page").map_or(0.0, |[_, height]| {
@@ -1272,30 +1360,74 @@ fn settings(s: &State, compact: bool, cx: &Cx<State>) -> El {
             .w_full()
             .max_w(SETTINGS_WIDTH)
             .gap(16.0)
-            .child(heading("Settings", 1))
+            .child(heading(palette, "Settings", 1))
             .child(
-                panel()
+                panel(palette)
+                    .key("appearance-settings")
+                    .child(heading(palette, "Appearance", 2))
+                    .child(
+                        row().gap(6.0).role("group").label("Appearance").children(
+                            [
+                                ("appearance-light", Appearance::Light),
+                                ("appearance-dark", Appearance::Dark),
+                            ]
+                            .map(|(key, appearance)| {
+                                let selected = s.appearance == appearance;
+                                button(
+                                    palette,
+                                    key,
+                                    appearance.label(),
+                                    selected,
+                                    false,
+                                    move |s, _| {
+                                        s.set_appearance(appearance);
+                                    },
+                                )
+                                .checked(selected)
+                            }),
+                        ),
+                    )
+                    .children(
+                        s.appearance_error
+                            .as_deref()
+                            .map(|message| empty_message(palette, message)),
+                    ),
+            )
+            .child(
+                panel(palette)
                     .key("startup-settings")
-                    .child(heading("Startup", 2))
+                    .child(heading(palette, "Startup", 2))
                     .child(
                         checkbox_row(
+                            palette,
                             "start-with-windows",
                             "Start with Windows",
                             s.start_with_windows,
                         )
                         .on_press(State::toggle_start_with_windows),
                     )
-                    .children(s.startup_error.as_deref().map(empty_message)),
+                    .children(
+                        s.startup_error
+                            .as_deref()
+                            .map(|message| empty_message(palette, message)),
+                    ),
             )
-            .children(sync_settings(s))
+            .children(sync_settings(palette, s))
             .child(idle)
             .child(cutoff)
-            .child(aliases_and_groups(s, compact, cx).min_h(last_section_height)),
+            .child(aliases_and_groups(palette, s, compact, cx).min_h(last_section_height)),
     )
 }
 
-fn settings_navigation(s: &State, cx: &Cx<State>, compact: bool, inset: f32) -> El {
+fn settings_navigation(
+    palette: Appearance,
+    s: &State,
+    cx: &Cx<State>,
+    compact: bool,
+    inset: f32,
+) -> El {
     let sections: Vec<_> = [
+        ("settings-appearance", "Appearance", "appearance-settings"),
         ("settings-startup", "Startup", "startup-settings"),
         ("settings-account", "Account", "sync-settings"),
         ("settings-idle", "Idle detection", "idle-settings"),
@@ -1326,7 +1458,7 @@ fn settings_navigation(s: &State, cx: &Cx<State>, compact: bool, inset: f32) -> 
         .flex_wrap()
         .children(sections.into_iter().map(|(key, title, target)| {
             let selected = active == target;
-            button(key, title, selected, false, move |_, tx| {
+            button(palette, key, title, selected, false, move |_, tx| {
                 tx.scroll_key_to(target, SETTINGS_SECTION_INSET);
             })
             .checked(selected)
@@ -1335,7 +1467,7 @@ fn settings_navigation(s: &State, cx: &Cx<State>, compact: bool, inset: f32) -> 
     col()
         .key("settings-navigation")
         .w_full()
-        .fill(color(SURFACE))
+        .fill(palette.color(SURFACE))
         .child(
             row()
                 .w_full()
@@ -1344,15 +1476,15 @@ fn settings_navigation(s: &State, cx: &Cx<State>, compact: bool, inset: f32) -> 
                 .justify_center()
                 .child(links),
         )
-        .child(separator())
+        .child(separator(palette))
 }
 
-fn sync_settings(s: &State) -> Option<El> {
-    let card = panel()
+fn sync_settings(palette: Appearance, s: &State) -> Option<El> {
+    let card = panel(palette)
         .key("sync-settings")
-        .child(heading("Account sync", 2));
+        .child(heading(palette, "Account sync", 2));
     if let Some(error) = &s.sync_error {
-        return Some(card.child(empty_message(error)));
+        return Some(card.child(empty_message(palette, error)));
     }
     let client = s.sync.as_ref()?;
     let busy = client.is_busy();
@@ -1362,20 +1494,32 @@ fn sync_settings(s: &State) -> Option<El> {
             label(
                 format!("Signed in as {}", client.username.text),
                 BODY,
-                color(INK),
+                palette.color(INK),
             )
             .wrap(),
         )
         .child(
             controls
-                .child(button("sync-now", "Sync now", true, busy, |s, _| {
-                    if let Some(client) = &mut s.sync {
-                        client.sync_now();
-                    }
-                }))
-                .child(button("sync-logout", "Sign out", false, busy, |s, _| {
-                    s.logout_sync()
-                })),
+                .child(button(
+                    palette,
+                    "sync-now",
+                    "Sync now",
+                    true,
+                    busy,
+                    |s, _| {
+                        if let Some(client) = &mut s.sync {
+                            client.sync_now();
+                        }
+                    },
+                ))
+                .child(button(
+                    palette,
+                    "sync-logout",
+                    "Sign out",
+                    false,
+                    busy,
+                    |s, _| s.logout_sync(),
+                )),
         )
     } else {
         let create = client.creating_account;
@@ -1399,7 +1543,8 @@ fn sync_settings(s: &State) -> Option<El> {
             .label("Username")
             .single_line()
             .w_full()
-            .color(color(INK))
+            .color(palette.color(INK))
+            .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
             .on_edit(|s: &mut State| &mut s.sync.as_mut().unwrap().username)
             .on_submit(|_: &mut State, tx| tx.focus("sync-password-input", true));
         let mut form = col()
@@ -1407,30 +1552,38 @@ fn sync_settings(s: &State) -> Option<El> {
             .max_w(460.0)
             .gap(12.0)
             .child(
-                label(title, TextStyle::new(20.0, 620.0), color(INK))
+                label(title, TextStyle::new(20.0, 620.0), palette.color(INK))
                     .role("heading")
                     .level(3),
             )
-            .child(empty_message(detail))
+            .child(empty_message(palette, detail))
             .child(
                 col()
                     .gap(5.0)
-                    .child(label("Username", BODY, color(INK)))
-                    .child(account_input().pr(12.0).child(username)),
+                    .child(label("Username", BODY, palette.color(INK)))
+                    .child(account_input(palette).pr(12.0).child(username)),
             )
             .child(
                 col()
                     .gap(5.0)
-                    .child(label("Password", BODY, color(INK)))
-                    .child(sync_password_field(client))
-                    .children(create.then(|| empty_message("Use at least 12 characters."))),
+                    .child(label("Password", BODY, palette.color(INK)))
+                    .child(sync_password_field(palette, client))
+                    .children(
+                        create.then(|| empty_message(palette, "Use at least 12 characters.")),
+                    ),
             )
             .child(
                 controls
-                    .child(button("sync-submit", action, true, busy, |s, _| {
-                        s.login_sync()
-                    }))
                     .child(button(
+                        palette,
+                        "sync-submit",
+                        action,
+                        true,
+                        busy,
+                        |s, _| s.login_sync(),
+                    ))
+                    .child(button(
+                        palette,
                         "sync-switch-mode",
                         alternate,
                         false,
@@ -1444,23 +1597,23 @@ fn sync_settings(s: &State) -> Option<El> {
                     )),
             );
         if !client.status.is_empty() {
-            form = form.child(label(&client.status, BODY, color(FOREST)).wrap());
+            form = form.child(label(&client.status, BODY, palette.color(ACCENT)).wrap());
         }
-        card.child(form).child(empty_message(
+        card.child(form).child(empty_message(palette,
             "Sync includes existing activity, browser titles, domains, groups, and tracking settings.",
         ))
     };
     if client.is_signed_in() && !client.status.is_empty() {
-        card = card.child(label(&client.status, BODY, color(FOREST)).wrap());
+        card = card.child(label(&client.status, BODY, palette.color(ACCENT)).wrap());
     }
     Some(
-        card.child(separator()).child(
+        card.child(separator(palette)).child(
             row()
                 .center_y()
                 .gap(8.0)
-                .child(label("Server", BODY, color(MUTED)))
+                .child(label("Server", BODY, palette.color(MUTED)))
                 .child(
-                    label(&client.server, BODY, color(INK))
+                    label(&client.server, BODY, palette.color(INK))
                         .min_w(0.0)
                         .truncate()
                         .help_when_truncated(&client.server),
@@ -1469,26 +1622,26 @@ fn sync_settings(s: &State) -> Option<El> {
     )
 }
 
-fn account_input() -> El {
+fn account_input(palette: Appearance) -> El {
     row()
         .w_full()
         .h(46.0)
         .pl(12.0)
         .center_y()
         .radius(8.0)
-        .fill(color(BASE))
-        .border(1.0, color(LINE))
-        .focus_within_ring(2.0, 1.0, color(FOREST))
+        .fill(palette.color(BASE))
+        .border(1.0, palette.color(LINE))
+        .focus_within_ring(2.0, 1.0, palette.color(ACCENT))
 }
 
-fn sync_password_field(client: &crate::sync::Client) -> El {
+fn sync_password_field(palette: Appearance, client: &crate::sync::Client) -> El {
     let visible = client.password_visible;
     let action = if visible {
         "Hide password"
     } else {
         "Show password"
     };
-    let ink = color(FOREST);
+    let ink = palette.color(ACCENT);
     let mut eye = rune::Shape::new()
         .stroke(
             vec![
@@ -1525,7 +1678,7 @@ fn sync_password_field(client: &crate::sync::Client) -> El {
     if visible {
         eye = eye.line([3.0, 17.0], [17.0, 3.0], 1.5, rune::LineCap::Round, ink);
     }
-    account_input()
+    account_input(palette)
         .gap(6.0)
         .child(
             text_input(&client.password, BODY)
@@ -1536,7 +1689,8 @@ fn sync_password_field(client: &crate::sync::Client) -> El {
                 .revealed(visible)
                 .min_w(0.0)
                 .grow(1.0)
-                .color(color(INK))
+                .color(palette.color(INK))
+                .caret(palette.color(ACCENT), palette.color(HIGHLIGHT))
                 .on_edit(|s: &mut State| &mut s.sync.as_mut().unwrap().password)
                 .on_submit(|s: &mut State, _| s.login_sync()),
         )
@@ -1550,7 +1704,7 @@ fn sync_password_field(client: &crate::sync::Client) -> El {
                 .help(action)
                 .focusable(true)
                 .focus_ring(2.0, -3.0, ink)
-                .hover(color(0xddebd6))
+                .hover(palette.color(SELECTED))
                 .on_press(|s: &mut State| {
                     if let Some(client) = &mut s.sync {
                         client.password_visible = !client.password_visible;
@@ -1583,13 +1737,14 @@ fn comparison(total: i64, previous: i64, today: bool) -> String {
     }
 }
 
-fn timetable(s: &State, compact: bool) -> El {
-    let mut log = panel()
+fn timetable(palette: Appearance, s: &State, compact: bool) -> El {
+    let mut log = panel(palette)
         .key("timetable")
         .w_full()
-        .child(heading("Timetable", 2))
+        .child(heading(palette, "Timetable", 2))
         .child(
             search_field(
+                palette,
                 "timetable-search",
                 "Search apps, pages, or times",
                 &s.timetable_search,
@@ -1609,8 +1764,8 @@ fn timetable(s: &State, compact: bool) -> El {
             format!("No sessions met the {}s cutoff.", s.cutoff)
         };
         return log
-            .child(separator())
-            .child(label(message, BODY, color(MUTED)).wrap());
+            .child(separator(palette))
+            .child(label(message, BODY, palette.color(MUTED)).wrap());
     }
     let matched: Vec<_> = visible
         .filter_map(|session| {
@@ -1635,29 +1790,39 @@ fn timetable(s: &State, compact: bool) -> El {
         .collect();
     if matched.is_empty() {
         return log
-            .child(separator())
-            .child(empty_message("No matching sessions."));
+            .child(separator(palette))
+            .child(empty_message(palette, "No matching sessions."));
     }
     if !compact {
         log = log.child(
             row()
                 .center_y()
                 .gap(8.0)
-                .child(label("APP", LABEL, color(MUTED)).grow(1.0).min_w(0.0))
-                .child(label("START / END", LABEL, color(MUTED)).w(143.0))
-                .child(label("DURATION", LABEL, color(MUTED)).w(68.0)),
+                .child(
+                    label("APP", LABEL, palette.color(MUTED))
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(label("START / END", LABEL, palette.color(MUTED)).w(143.0))
+                .child(label("DURATION", LABEL, palette.color(MUTED)).w(68.0)),
         );
     }
     let show_devices = s.sessions.iter().any(|session| !session.device.local);
     for (session, titles) in matched {
-        log = log
-            .child(separator())
-            .child(session_row(s, session, &titles, compact, show_devices));
+        log = log.child(separator(palette)).child(session_row(
+            palette,
+            s,
+            session,
+            &titles,
+            compact,
+            show_devices,
+        ));
     }
     log
 }
 
 fn session_row(
+    palette: Appearance,
     s: &State,
     session: &Session,
     matching_titles: &[&String],
@@ -1672,14 +1837,18 @@ fn session_row(
         .min_w(0.0)
         .grow(1.0)
         .gap(8.0)
-        .child(app_mark(s, &session.app.id.key))
+        .child(app_mark(palette, s, &session.app.id.key))
         .child(
-            label(session.app.label(), BODY, color(INK))
+            label(session.app.label(), BODY, palette.color(INK))
                 .min_w(0.0)
                 .truncate(),
         );
     if browser {
-        app = app.child(label(if expanded { "⌄" } else { "›" }, BODY, color(MUTED)));
+        app = app.child(label(
+            if expanded { "⌄" } else { "›" },
+            BODY,
+            palette.color(MUTED),
+        ));
     }
     if show_devices {
         let device = session.device.label();
@@ -1689,9 +1858,9 @@ fn session_row(
                 .px(6.0)
                 .py(3.0)
                 .radius(5.0)
-                .fill(color(BASE))
+                .fill(palette.color(BASE))
                 .child(
-                    label(&device, TextStyle::new(11.0, 560.0), color(FOREST))
+                    label(&device, TextStyle::new(11.0, 560.0), palette.color(ACCENT))
                         .min_w(0.0)
                         .truncate()
                         .help_when_truncated(&device),
@@ -1705,11 +1874,18 @@ fn session_row(
             label(
                 format!("{}–{}", time(session.start), time(session.end)),
                 TIME,
-                color(MUTED),
+                palette.color(MUTED),
             )
             .w(143.0),
         )
-        .child(label(duration(session.end - session.start), TIME, color(INK)).w(68.0));
+        .child(
+            label(
+                duration(session.end - session.start),
+                TIME,
+                palette.color(INK),
+            )
+            .w(68.0),
+        );
     let mut entry = if compact {
         col().gap(5.0)
     } else {
@@ -1726,9 +1902,9 @@ fn session_row(
             .label(format!("{} page titles", session.app.label()))
             .expanded(expanded)
             .focusable(true)
-            .focus_ring(2.0, 2.0, color(FOREST))
+            .focus_ring(2.0, 2.0, palette.color(ACCENT))
             .radius(8.0)
-            .hover(color(BASE))
+            .hover(palette.color(BASE))
             .on_press(move |s: &mut State| {
                 s.expanded = (s.expanded != Some(id)).then_some(id);
                 s.refresh_pages();
@@ -1741,7 +1917,7 @@ fn session_row(
                 label(
                     "No page titles recorded for this session.",
                     BODY,
-                    color(MUTED),
+                    palette.color(MUTED),
                 )
                 .wrap(),
             );
@@ -1757,9 +1933,9 @@ fn session_row(
                     .px(12.0)
                     .py(8.0)
                     .radius(8.0)
-                    .fill(color(BASE))
+                    .fill(palette.color(BASE))
                     .child(
-                        label(&page.title, BODY, color(INK))
+                        label(&page.title, BODY, palette.color(INK))
                             .min_w(0.0)
                             .grow(1.0)
                             .wrap(),
@@ -1772,13 +1948,13 @@ fn session_row(
                             duration(page.end - page.start)
                         ),
                         TIME,
-                        color(MUTED),
+                        palette.color(MUTED),
                     )),
             );
         }
     } else if !matching_titles.is_empty() {
         group = group.child(
-            label(matching_titles[0], BODY, color(MUTED))
+            label(matching_titles[0], BODY, palette.color(MUTED))
                 .px(16.0)
                 .truncate(),
         );
@@ -1787,7 +1963,7 @@ fn session_row(
                 label(
                     format!("{} more matching pages", matching_titles.len() - 1),
                     LABEL,
-                    color(MUTED),
+                    palette.color(MUTED),
                 )
                 .px(16.0),
             );
@@ -1796,11 +1972,12 @@ fn session_row(
     group
 }
 
-fn calendar(s: &State, compact: bool) -> El {
+fn calendar(palette: Appearance, s: &State, compact: bool) -> El {
     let month_controls = row()
         .gap(6.0)
         .center_y()
         .child(button(
+            palette,
             "previous-month",
             "Previous",
             false,
@@ -1808,6 +1985,7 @@ fn calendar(s: &State, compact: bool) -> El {
             |s, _| s.step_month(false),
         ))
         .child(button(
+            palette,
             "this-month",
             "This month",
             false,
@@ -1815,6 +1993,7 @@ fn calendar(s: &State, compact: bool) -> El {
             |s, _| s.show_month(s.today.with_day(1).unwrap()),
         ))
         .child(button(
+            palette,
             "next-month",
             "Next",
             false,
@@ -1827,7 +2006,7 @@ fn calendar(s: &State, compact: bool) -> El {
         row().center_y().gap(12.0)
     };
     let month_header = month_header
-        .child(heading(&s.month.format("%B %Y").to_string(), 2).grow(1.0))
+        .child(heading(palette, &s.month.format("%B %Y").to_string(), 2).grow(1.0))
         .child(month_controls);
     let weekdays =
         row()
@@ -1838,7 +2017,7 @@ fn calendar(s: &State, compact: bool) -> El {
                     el().w(0.0)
                         .grow(1.0)
                         .center()
-                        .child(label(name, LABEL, color(MUTED)))
+                        .child(label(name, LABEL, palette.color(MUTED)))
                 }),
             );
     let offset = s.month.weekday().num_days_from_monday() as i64;
@@ -1852,7 +2031,7 @@ fn calendar(s: &State, compact: bool) -> El {
                 .flatten()
                 .filter(|day| day.month() == s.month.month());
             days = days.child(match day {
-                Some(date) => calendar_day(s, date, compact),
+                Some(date) => calendar_day(palette, s, date, compact),
                 None => el().w(0.0).grow(1.0),
             });
         }
@@ -1862,9 +2041,9 @@ fn calendar(s: &State, compact: bool) -> El {
         .key("calendar-content")
         .w_full()
         .gap(16.0)
-        .child(heading("Calendar", 1))
+        .child(heading(palette, "Calendar", 1))
         .child(
-            panel()
+            panel(palette)
                 .key("calendar-month")
                 .padding(if compact { 10.0 } else { 22.0 })
                 .child(month_header)
@@ -1872,7 +2051,7 @@ fn calendar(s: &State, compact: bool) -> El {
         )
 }
 
-fn calendar_day(s: &State, day: chrono::NaiveDate, compact: bool) -> El {
+fn calendar_day(palette: Appearance, s: &State, day: chrono::NaiveDate, compact: bool) -> El {
     let total = s.month_totals[day.day0() as usize];
     let active = day <= s.today;
     let selected = day == s.day;
@@ -1897,14 +2076,14 @@ fn calendar_day(s: &State, day: chrono::NaiveDate, compact: bool) -> El {
         .radius(8.0)
         .center()
         .gap(3.0)
-        .fill(color(if selected {
+        .fill(palette.color(if selected {
             FOREST
         } else if total > 0 {
-            0xddebd6
+            SELECTED
         } else {
             BASE
         }))
-        .child(label(day.day().to_string(), BODY, color(tone)));
+        .child(label(day.day().to_string(), BODY, palette.color(tone)));
     if total > 0 {
         tile = tile.child(label(
             if compact {
@@ -1913,7 +2092,7 @@ fn calendar_day(s: &State, day: chrono::NaiveDate, compact: bool) -> El {
                 duration(total)
             },
             LABEL,
-            color(tone),
+            palette.color(tone),
         ));
     }
     if active {
@@ -1922,8 +2101,12 @@ fn calendar_day(s: &State, day: chrono::NaiveDate, compact: bool) -> El {
             .label(&name)
             .help(name)
             .focusable(true)
-            .focus_ring(2.0, 1.0, color(FOREST))
-            .hover(color(if selected { 0x2b5543 } else { 0xcfe2c9 }))
+            .focus_ring(2.0, 1.0, palette.color(ACCENT))
+            .hover(palette.color(if selected {
+                FOREST_HOVER
+            } else {
+                SELECTED_HOVER
+            }))
             .on_press_tx(move |s: &mut State, tx| {
                 s.show_screen(Screen::Activity);
                 s.select_day(day);
@@ -1933,19 +2116,19 @@ fn calendar_day(s: &State, day: chrono::NaiveDate, compact: bool) -> El {
     tile
 }
 
-fn pause_control(s: &State) -> El {
+fn pause_control(palette: Appearance, s: &State) -> El {
     let name = if s.paused {
         "Resume tracking"
     } else {
         "Pause tracking"
     };
     let icon = if s.paused {
-        label("▶", TextStyle::new(15.0, 500.0), color(FOREST))
+        label("▶", TextStyle::new(15.0, 500.0), palette.color(ACCENT))
     } else {
         row()
             .center()
             .gap(3.0)
-            .children([0, 1].map(|_| el().size(3.0, 13.0).radius(1.0).fill(color(FOREST))))
+            .children([0, 1].map(|_| el().size(3.0, 13.0).radius(1.0).fill(palette.color(ACCENT))))
     };
     row()
         .center_y()
@@ -1957,12 +2140,12 @@ fn pause_control(s: &State) -> El {
                 .label(name)
                 .help(name)
                 .focusable(true)
-                .focus_ring(2.0, 2.0, color(FOREST))
+                .focus_ring(2.0, 2.0, palette.color(ACCENT))
                 .size(44.0, 44.0)
                 .center()
                 .radius(10.0)
-                .fill(color(BASE))
-                .hover(color(0xddebd6))
+                .fill(palette.color(BASE))
+                .hover(palette.color(SELECTED))
                 .motion(motion::SNAPPY)
                 .on_press(|s: &mut State| s.toggle_pause())
                 .child(icon),
@@ -1976,11 +2159,12 @@ fn pause_control(s: &State) -> El {
                 "Tracking"
             },
             BODY,
-            color(MUTED),
+            palette.color(MUTED),
         ))
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let palette = s.appearance;
     let viewport = cx.layout_size("window");
     let compact = viewport.is_some_and(|[width, _]| width < 690.0);
     let navigation = row().center_y().gap(6.0).flex_wrap().children(
@@ -1991,10 +2175,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             ("settings-tab", "Settings", Screen::Settings),
         ]
         .map(|(key, title, screen)| {
-            button(key, title, s.screen == screen, false, move |s, tx| {
-                s.show_screen(screen);
-                tx.scroll_to_instant("page", 0.0, 0.0);
-            })
+            button(
+                palette,
+                key,
+                title,
+                s.screen == screen,
+                false,
+                move |s, tx| {
+                    s.show_screen(screen);
+                    tx.scroll_to_instant("page", 0.0, 0.0);
+                },
+            )
         }),
     );
     let brand = row()
@@ -2007,15 +2198,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .center()
                 .gap(2.0)
                 .radius(8.0)
-                .fill(color(FOREST))
-                .child(el().size(3.0, 8.0).radius(1.0).fill(color(LIME)))
-                .child(el().size(3.0, 16.0).radius(1.0).fill(color(LIME)))
-                .child(el().size(3.0, 12.0).radius(1.0).fill(color(LIME))),
+                .fill(palette.color(FOREST))
+                .child(el().size(3.0, 8.0).radius(1.0).fill(palette.color(LIME)))
+                .child(el().size(3.0, 16.0).radius(1.0).fill(palette.color(LIME)))
+                .child(el().size(3.0, 12.0).radius(1.0).fill(palette.color(LIME))),
         )
         .child(label(
             "Molo Tracker",
             TextStyle::new(17.0, 650.0).tracking(-0.4),
-            color(INK),
+            palette.color(INK),
         ));
     let header = if compact {
         col().gap(8.0)
@@ -2025,10 +2216,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let inset = if compact { 14.0 } else { 30.0 };
 
     let content = match s.screen {
-        Screen::Activity => activity(s, compact),
-        Screen::Calendar => calendar(s, compact),
-        Screen::Reports => reports::view(s, compact),
-        Screen::Settings => settings(s, compact, cx),
+        Screen::Activity => activity(palette, s, compact),
+        Screen::Calendar => calendar(palette, s, compact),
+        Screen::Reports => reports::view(palette, s, compact),
+        Screen::Settings => settings(palette, s, compact, cx),
     };
     let mut page = col()
         .key("page-content")
@@ -2042,33 +2233,34 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .as_ref()
         .or_else(|| s.notice.as_ref().filter(|_| s.screen != Screen::Settings))
     {
-        page = page.child(label(message, BODY, color(MUTED)).wrap());
+        page = page.child(label(message, BODY, palette.color(MUTED)).wrap());
     }
     col()
         .key("window")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(color(BASE))
+        .fill(palette.color(BASE))
         .child(
             header
                 .w_full()
                 .px(inset)
                 .py(12.0)
-                .fill(color(SURFACE))
+                .fill(palette.color(SURFACE))
                 .child(
                     row()
                         .center_y()
                         .gap(10.0)
                         .grow(1.0)
                         .child(brand)
-                        .child(pause_control(s)),
+                        .child(pause_control(palette, s)),
                 )
                 .child(navigation),
         )
-        .child(separator())
+        .child(separator(palette))
         .children(
-            (s.screen == Screen::Settings).then(|| settings_navigation(s, cx, compact, inset)),
+            (s.screen == Screen::Settings)
+                .then(|| settings_navigation(palette, s, cx, compact, inset)),
         )
         .child(
             col()
@@ -2081,5 +2273,5 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 })
                 .child(page),
         )
-        .children(viewport.and_then(|size| drag_ghost(s, size)))
+        .children(viewport.and_then(|size| drag_ghost(palette, s, size)))
 }

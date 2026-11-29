@@ -190,6 +190,11 @@ impl Report {
                 }
             }
         }
+        for name in store.group_folders()? {
+            groups
+                .entry(name.to_lowercase())
+                .or_insert_with(|| GroupUsage::new(Some(&name)));
+        }
         result.groups = groups.into_values().collect();
         result.groups.sort_by(|a, b| {
             b.current
@@ -265,6 +270,26 @@ mod tests {
 
     use super::*;
     use crate::platform::AppId;
+
+    #[test]
+    fn report_lists_configured_groups_without_activity() {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        store.change_folder("projects", Some("Projects")).unwrap();
+        store
+            .save_website_group("reading.example", Some("Reading"))
+            .unwrap();
+
+        let report = Report::load(&store, Period::Daily, day, None).unwrap();
+        assert_eq!(
+            report
+                .groups
+                .iter()
+                .map(|group| (group.name.as_str(), group.current.time, group.previous.time))
+                .collect::<Vec<_>>(),
+            [("Projects", 0, 0), ("Reading", 0, 0)]
+        );
+    }
 
     #[test]
     fn website_settings_list_unique_hosts_and_subdomains_override_parent_groups() {
@@ -362,13 +387,13 @@ mod tests {
                 .all(|site| !site.has_assignment)
         );
         let grouped = Report::load(&store, Period::Daily, day, None).unwrap();
-        assert_eq!(grouped.groups.len(), 1);
         assert_eq!(
-            (
-                grouped.groups[0].name.as_str(),
-                grouped.groups[0].current.time
-            ),
-            ("Projects", 3000)
+            grouped
+                .groups
+                .iter()
+                .map(|group| (group.name.as_str(), group.current.time))
+                .collect::<Vec<_>>(),
+            [("Projects", 3000), ("Reading", 0), ("Work", 0)]
         );
     }
 

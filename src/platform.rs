@@ -9,7 +9,10 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError, HANDLE,
     HWND, LPARAM,
 };
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_CLOAKED, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DwmGetWindowAttribute, DwmSetWindowAttribute,
+};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
@@ -26,6 +29,32 @@ use windows_sys::{core::PCWSTR, w};
 
 const STARTUP_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const STARTUP_VALUE: PCWSTR = w!("Molo Tracker");
+
+pub fn set_caption_colors(window: &rune::WindowHandle, colors: Option<(u32, u32)>) {
+    let _ = window.with_raw_handle(|handle| {
+        let rune::raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = handle.hwnd.get() as HWND;
+        let (caption, text) = colors.map_or((u32::MAX, u32::MAX), |(caption, text)| {
+            (caption.swap_bytes() >> 8, text.swap_bytes() >> 8)
+        });
+        for (attribute, value) in [
+            (DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(colors.is_some())),
+            (DWMWA_CAPTION_COLOR, caption),
+            (DWMWA_TEXT_COLOR, text),
+        ] {
+            unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    attribute as u32,
+                    (&value as *const u32).cast(),
+                    size_of::<u32>() as u32,
+                );
+            }
+        }
+    });
+}
 
 pub fn starts_with_windows() -> io::Result<bool> {
     let status = unsafe {
