@@ -177,7 +177,7 @@ struct State {
     report_device: Option<String>,
     report_devices: Vec<Device>,
     report_group: Option<String>,
-    report_pie_hover: Option<String>,
+    report_pie_hover: Option<[f32; 2]>,
     report_websites: bool,
     report_app_search: TextEdit,
     report_website_search: TextEdit,

@@ -585,8 +585,14 @@ fn group_pie(palette: Appearance, s: &State, size: f32, total: i64) -> El {
     const CENTER: f32 = 100.0;
     const RADIUS: f32 = 98.0;
     let mut shape = Shape::new().view_box(200.0, 200.0);
-    let mut slices = Vec::new();
-    let mut hovered_name = None;
+    let hover = s.report_pie_hover.map(|[x, y]| {
+        let center = f64::from(size / 2.0);
+        let angle = (f64::from(x) - center)
+            .atan2(center - f64::from(y))
+            .rem_euclid(TAU);
+        (x, y, angle)
+    });
+    let mut tooltip = None;
     let mut offset = 0;
     for (index, group) in s
         .report
@@ -595,9 +601,9 @@ fn group_pie(palette: Appearance, s: &State, size: f32, total: i64) -> El {
         .enumerate()
         .filter(|(_, group)| group.current.time > 0)
     {
-        let start = TAU * offset as f64 / total as f64;
+        let start = TAU * (offset as f64 / total as f64);
         offset += group.current.time;
-        let end = TAU * offset as f64 / total as f64;
+        let end = TAU * (offset as f64 / total as f64);
         let steps = ((end - start) * 32.0).ceil().max(1.0) as usize;
         let mut points = Vec::with_capacity(steps + 2);
         points.push([CENTER, CENTER]);
@@ -609,43 +615,43 @@ fn group_pie(palette: Appearance, s: &State, size: f32, total: i64) -> El {
             ]);
         }
         shape = shape.fill(points, group_color(palette, index));
-        slices.push((end, group.key.clone()));
-        if s.report_pie_hover.as_ref() == Some(&group.key) {
-            hovered_name = Some(group.name.as_str());
+        if let Some((x, y, angle)) = hover
+            && start <= angle
+            && angle < end
+        {
+            tooltip = Some(
+                el().key("group-pie-tooltip")
+                    .absolute(x - 0.5, y - 0.5)
+                    .size(1.0, 1.0)
+                    .help(&group.name)
+                    .help_open(true),
+            );
         }
     }
 
     el().key("group-pie")
         .size(size, size)
         .shape(shape)
-        .children(hovered_name.map(|name| {
-            el().key("group-pie-tooltip")
-                .absolute((size - 1.0) / 2.0, size / 2.0)
-                .size(1.0, 1.0)
-                .help(name)
-                .help_above()
-                .help_open(true)
-        }))
+        .children(tooltip)
         .on_pointer_move_local(move |s: &mut State, point, tx| {
-            let x = point.x * (2.0 * CENTER / size) - CENTER;
-            let y = point.y * (2.0 * CENTER / size) - CENTER;
-            let hovered = if x.hypot(y) <= RADIUS {
-                let angle = f64::from(x).atan2(-f64::from(y)).rem_euclid(TAU);
-                slices
-                    .iter()
-                    .find(|(end, _)| angle < *end)
-                    .map(|(_, key)| key)
-            } else {
-                None
-            };
-            if s.report_pie_hover.as_ref() == hovered {
+            let center = size / 2.0;
+            let radius = center * (RADIUS / CENTER);
+            let hovered = ((point.x - center).hypot(point.y - center) <= radius)
+                .then_some([point.x, point.y]);
+            if s.report_pie_hover == hovered {
                 tx.live_only();
             } else {
-                s.report_pie_hover = hovered.cloned();
+                s.report_pie_hover = hovered;
+                tx.instant();
             }
         })
         .on_hover_change(|s: &mut State, inside, tx| {
             if inside || s.report_pie_hover.take().is_none() {
+                tx.live_only();
+            }
+        })
+        .on_drawn_layout_tx(|s: &mut State, _, tx| {
+            if s.report_pie_hover.take().is_none() {
                 tx.live_only();
             }
         })
@@ -792,14 +798,19 @@ mod tests {
     use super::*;
     use crate::store::{Store, Usage};
 
-    #[test]
-    fn pie_tooltip_tracks_the_slice_under_the_pointer() {
+    fn pie_runtime(height: f32) -> Runtime<State> {
         fn view(s: &State, _: &mut Cx<State>) -> El {
             col()
-                .pt(60.0)
-                .child(group_pie(Appearance::Light, s, 200.0, 3000))
+                .h_full()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .pt(60.0)
+                        .child(group_pie(Appearance::Light, s, 200.0, 3000)),
+                )
         }
-
         let mut state = State::new(Store::open(Path::new(":memory:")).unwrap(), false);
         state.report.groups = [("Work", 2000), ("Games", 1000), ("Reading", 0)]
             .map(|(name, time)| GroupUsage {
@@ -809,11 +820,18 @@ mod tests {
                 ..GroupUsage::default()
             })
             .into();
-        let mut rt = Runtime::new(state, view, (300.0, 300.0), Env::new(true, 1.0));
+        let mut rt = Runtime::new(state, view, (300.0, height), Env::new(true, 1.0));
         rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn pie_tooltip_tracks_the_slice_under_the_pointer() {
+        let mut rt = pie_runtime(300.0);
 
         for (x, y, expected) in [
             (155.0, 160.0, Some("Work")),
+            (175.0, 170.0, Some("Work")),
             (45.0, 160.0, Some("Games")),
             (5.0, 65.0, None),
             (155.0, 160.0, Some("Work")),
@@ -821,7 +839,36 @@ mod tests {
         ] {
             rt.pointer_move(x, y);
             rt.frame(0.2);
-            assert_eq!(rt.help_tooltip().map(|(text, _)| text), expected);
+            let tooltip = rt.help_tooltip();
+            assert_eq!(tooltip.map(|(text, _)| text), expected);
+            if let Some((_, [left, top, width, _])) = tooltip {
+                assert!(
+                    (left + width / 2.0 - x).abs() <= 1.0,
+                    "pointer x {x}, tooltip starts at {left} and is {width} wide"
+                );
+                assert!(top > y);
+            }
         }
+    }
+
+    #[test]
+    fn pie_tooltip_shows_above_the_pointer_when_the_chart_is_partly_offscreen() {
+        let mut rt = pie_runtime(120.0);
+        rt.pointer_move(125.0, 115.0);
+        rt.frame(0.2);
+        let (name, [left, top, width, height]) = rt.help_tooltip().unwrap();
+        assert_eq!(name, "Work");
+        assert!((left + width / 2.0 - 125.0).abs() <= 1.0);
+        assert!(top + height < 115.0);
+
+        rt.set_wheel_glide(false);
+        rt.wheel(125.0, 115.0, -25.0);
+        rt.frame(0.2);
+        rt.frame(0.2);
+        assert!(rt.help_tooltip().is_none());
+
+        rt.pointer_move(126.0, 115.0);
+        rt.frame(0.2);
+        assert_eq!(rt.help_tooltip().map(|(name, _)| name), Some("Work"));
     }
 }
