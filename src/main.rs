@@ -1250,6 +1250,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         App::new(spec()).try_run()?;
         return Ok(());
     }
+    if !rune::single_instance("com.github.amirmolotov.molo-tracker") {
+        return Ok(());
+    }
+    // Keep the installer and older builds from accessing the app while it runs.
     let _instance = platform::Instance::acquire()?;
     rune::set_app_icon_resource(1);
     let dir = PathBuf::from(
